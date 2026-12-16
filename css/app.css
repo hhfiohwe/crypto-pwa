@@ -1,0 +1,195 @@
+/* 黑白風格。以 iPhone Safari 為主，同時適用 iPad 與電腦瀏覽器。 */
+:root {
+  --bg: #000;
+  --fg: #fff;
+  --muted: #8c8c8c;
+  --line: #262626;
+  --card: #0b0b0b;
+  --tap: 44px;
+  --top-h: 48px;
+  --tab-h: 56px;
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "Segoe UI", sans-serif;
+  font-size: 15px;
+  line-height: 1.4;
+  overflow: hidden;
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+  font-variant-numeric: tabular-nums;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+/* iPhone 上輸入框小於 16px 會自動放大畫面，所以設 16px */
+input, select, textarea { font-size: 16px; }
+a { color: var(--fg); }
+.hidden { display: none !important; }
+
+/* ---------- 上方標題列 ---------- */
+.topbar {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 10;
+  height: calc(var(--top-h) + var(--sat));
+  padding: var(--sat) calc(12px + var(--sar)) 0 calc(16px + var(--sal));
+  display: flex; align-items: center; justify-content: space-between;
+  background: rgba(0,0,0,0.92);
+  border-bottom: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+.topbar h1 { font-size: 18px; margin: 0; font-weight: 700; letter-spacing: 0.5px; }
+.topbar-actions { display: flex; align-items: center; gap: 6px; }
+.txt-btn { background: none; border: 0; min-height: var(--tap); min-width: var(--tap); padding: 0 10px; font-size: 16px; cursor: pointer; }
+.net-dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--muted); display: inline-block; }
+.net-dot.ok { background: var(--fg); border-color: var(--fg); }
+.net-dot.partial { background: linear-gradient(90deg, var(--fg) 50%, transparent 50%); border-color: var(--fg); }
+
+/* ---------- 主要區域 ---------- */
+main {
+  position: fixed; left: 0; right: 0;
+  top: calc(var(--top-h) + var(--sat));
+  bottom: calc(var(--tab-h) + var(--sab));
+}
+.view {
+  display: none; position: absolute; inset: 0;
+  overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+  padding: 0 var(--sar) 24px var(--sal);
+}
+.view.active { display: block; }
+#view-chart.active { display: flex; flex-direction: column; overflow: hidden; padding-bottom: 0; }
+#view-watch, #view-account, #view-settings { max-width: 820px; margin: 0 auto; }
+
+/* ---------- 下方分頁列 ---------- */
+.tabbar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
+  height: calc(var(--tab-h) + var(--sab));
+  padding: 0 var(--sar) var(--sab) var(--sal);
+  display: flex; border-top: 1px solid var(--line); background: rgba(0,0,0,0.95);
+}
+.tabbar button {
+  flex: 1; background: none; border: 0; color: var(--muted); cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-size: 11px; min-height: var(--tab-h);
+}
+.tabbar .ico { font-size: 20px; line-height: 1; }
+.tabbar button.active { color: var(--fg); font-weight: 600; }
+
+/* ---------- 自選清單 ---------- */
+.add-form { display: flex; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.add-form input { flex: 1; min-width: 0; }
+input[type=text], input[type=url], input[type=password], input[type=number], input[type=email], select, textarea {
+  background: #111; border: 1px solid #333; border-radius: 10px; min-height: var(--tap); padding: 8px 12px; width: 100%;
+}
+.add-form select { width: auto; }
+input:focus, select:focus, textarea:focus { outline: 1px solid var(--fg); }
+.btn {
+  min-height: var(--tap); padding: 0 16px; border-radius: 10px; border: 1px solid #444; background: #111; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 15px; white-space: nowrap;
+}
+.btn:active { background: #222; }
+.btn.primary { background: var(--fg); color: var(--bg); border-color: var(--fg); font-weight: 600; }
+.btn.danger { border-color: #777; color: #ddd; }
+.btn[disabled] { opacity: 0.4; }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.btn-row .btn { flex: 1; }
+
+.ex-status { display: flex; gap: 14px; padding: 8px 16px; color: var(--muted); font-size: 12px; flex-wrap: wrap; }
+.ex-status .st b { color: var(--fg); font-weight: 500; }
+.watchlist { list-style: none; margin: 0; padding: 0; }
+.wl-row {
+  display: grid; grid-template-columns: 1fr auto; gap: 4px 12px;
+  padding: 12px 16px; border-bottom: 1px solid var(--line); cursor: pointer; min-height: 72px;
+}
+.wl-row:active { background: #111; }
+.wl-sym { font-size: 17px; font-weight: 700; }
+.wl-sym small { color: var(--muted); font-weight: 400; font-size: 13px; }
+.wl-chg { text-align: right; font-size: 16px; font-weight: 600; min-width: 84px; }
+.wl-prices { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; font-size: 13px; }
+.wl-prices .p { display: flex; flex-direction: column; }
+.wl-prices .p span:first-child { color: var(--muted); font-size: 11px; }
+.wl-prices .p span:last-child { transition: background 0.4s; border-radius: 4px; }
+.wl-prices .p .flash { background: #333; transition: none; }
+.wl-gap { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.wl-gap b { color: var(--fg); font-weight: 600; }
+.wl-edit { display: none; grid-column: 1 / -1; gap: 8px; }
+.editing .wl-edit { display: flex; }
+.editing .wl-row { cursor: default; }
+.wl-edit .btn { flex: 1; min-height: 40px; }
+.up { color: var(--fg); }
+.down { color: #9a9a9a; }
+body.c-gr .up { color: #26a69a; } body.c-gr .down { color: #ef5350; }
+body.c-rg .up { color: #ef5350; } body.c-rg .down { color: #26a69a; }
+.empty { color: var(--muted); text-align: center; padding: 40px 16px; }
+
+/* ---------- K 線圖 ---------- */
+.chart-controls { padding: 8px calc(8px + var(--sar)) 4px calc(8px + var(--sal)); border-bottom: 1px solid var(--line); flex: none; }
+.chart-controls .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+/* 第二列（週期、指標）放不下時左右滑動，不佔第三列 */
+.chart-controls .row.scroll { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+.chart-controls .row.scroll::-webkit-scrollbar { display: none; }
+.chart-controls .row.scroll .seg { flex: none; }
+.symbol-select { width: auto; min-width: 130px; font-weight: 700; }
+.seg { display: inline-flex; border: 1px solid #444; border-radius: 10px; overflow: hidden; flex-wrap: nowrap; }
+.seg button {
+  background: none; border: 0; border-right: 1px solid #333; min-height: 40px; min-width: 44px; padding: 0 10px;
+  cursor: pointer; color: var(--muted); font-size: 14px;
+}
+.seg button:last-child { border-right: 0; }
+.seg button.on { background: var(--fg); color: var(--bg); font-weight: 600; }
+.chart-wrap { position: relative; flex: 1; min-height: 240px; }
+.chart { position: absolute; inset: 0; }
+.chart-legend {
+  position: absolute; top: 6px; left: 8px; z-index: 3; pointer-events: none;
+  font-size: 11px; line-height: 1.5; color: #e5e5e5; text-shadow: 0 0 3px #000, 0 0 3px #000;
+  max-width: calc(100% - 80px);
+}
+.chart-legend .ma1 { color: #b5b5b5; } .chart-legend .ma2 { color: #8a8a8a; }
+.chart-note { flex: none; font-size: 12px; color: var(--muted); padding: 6px calc(12px + var(--sar)) 8px calc(12px + var(--sal)); border-top: 1px solid var(--line); min-height: 30px; }
+.warn { color: #ddd; }
+
+/* ---------- 卡片（設定、帳戶） ---------- */
+.card { margin: 12px 12px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+.card h2 { font-size: 16px; margin: 0 0 8px; }
+.card h3 { font-size: 14px; margin: 14px 0 6px; color: var(--muted); font-weight: 500; }
+.hint { color: var(--muted); font-size: 13px; margin: 4px 0; }
+.warn-box { border: 1px solid #666; border-radius: 10px; padding: 10px 12px; font-size: 13px; margin: 6px 0 10px; }
+.field { display: block; margin: 10px 0; font-size: 13px; color: var(--muted); }
+.field input, .field select { margin-top: 4px; color: var(--fg); }
+.inline3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 4px; }
+details summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; color: var(--fg); }
+.file-btn { position: relative; overflow: hidden; }
+.file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.key-form { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+.key-form:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+.key-state { font-size: 12px; color: var(--muted); }
+
+table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tbl th, .tbl td { text-align: right; padding: 6px 4px; border-bottom: 1px solid #1a1a1a; white-space: nowrap; }
+.tbl th:first-child, .tbl td:first-child { text-align: left; }
+.tbl th { color: var(--muted); font-weight: 400; font-size: 12px; }
+.tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+/* ---------- 對話框、提示 ---------- */
+.modal { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,0.7); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.modal-box { background: #111; border: 1px solid #444; border-radius: 16px; padding: 18px; width: 100%; max-width: 420px; }
+.modal-box p { margin: 0 0 8px; white-space: pre-line; }
+.modal-box textarea { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+.toast {
+  position: fixed; left: 50%; transform: translateX(-50%); z-index: 60;
+  bottom: calc(var(--tab-h) + var(--sab) + 14px);
+  background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 22px; font-size: 14px; max-width: 90%;
+}
+.update-banner {
+  position: fixed; left: 12px; right: 12px; z-index: 40; top: calc(var(--top-h) + var(--sat) + 8px);
+  background: var(--fg); color: var(--bg); border: 0; border-radius: 12px; min-height: var(--tap); font-weight: 600; cursor: pointer;
+}
+
+/* 大螢幕（iPad、電腦） */
+@media (min-width: 900px) {
+  body { font-size: 15px; }
+  .chart-legend { font-size: 12px; }
+}

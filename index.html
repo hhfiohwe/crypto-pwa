@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="幣看盤">
+  <meta name="format-detection" content="telephone=no">
+  <title>幣看盤</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1 id="title">自選</h1>
+    <div class="topbar-actions">
+      <span id="net-dot" class="net-dot" title="連線狀態"></span>
+      <button id="btn-edit" class="txt-btn" type="button">編輯</button>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- 自選清單 -->
+    <section id="view-watch" class="view active" aria-label="自選清單">
+      <form id="add-form" class="add-form hidden" autocomplete="off">
+        <input id="add-base" type="text" inputmode="latin" autocapitalize="characters" spellcheck="false" placeholder="幣種，例如 SOL" maxlength="12" required>
+        <select id="add-quote" aria-label="計價幣">
+          <option>USDT</option><option>USDC</option><option>BTC</option><option>ETH</option>
+        </select>
+        <button type="submit" class="btn primary">加入</button>
+      </form>
+      <div class="ex-status" id="ex-status"></div>
+      <ul id="watchlist" class="watchlist"></ul>
+      <p id="watch-empty" class="empty hidden">清單是空的。按右上角「編輯」加入幣種。</p>
+    </section>
+
+    <!-- K 線圖 -->
+    <section id="view-chart" class="view" aria-label="K 線圖">
+      <div class="chart-controls">
+        <div class="row">
+          <select id="chart-symbol" class="symbol-select" aria-label="幣種"></select>
+          <div class="seg" id="seg-ex" role="group" aria-label="交易所">
+            <button type="button" data-v="combined">合併</button>
+            <button type="button" data-v="binance">幣安</button>
+            <button type="button" data-v="okx">OKX</button>
+            <button type="button" data-v="bybit">Bybit</button>
+          </div>
+        </div>
+        <div class="row scroll">
+          <div class="seg" id="seg-tf" role="group" aria-label="週期">
+            <button type="button" data-v="1m">1分</button>
+            <button type="button" data-v="15m">15分</button>
+            <button type="button" data-v="1h">1時</button>
+            <button type="button" data-v="4h">4時</button>
+            <button type="button" data-v="1d">日</button>
+          </div>
+          <div class="seg toggles" id="seg-ind" role="group" aria-label="指標">
+            <button type="button" data-v="ma">MA</button>
+            <button type="button" data-v="volume">量</button>
+            <button type="button" data-v="rsi">RSI</button>
+            <button type="button" data-v="macd">MACD</button>
+          </div>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <div id="chart" class="chart"></div>
+        <div id="chart-legend" class="chart-legend"></div>
+      </div>
+      <div id="chart-note" class="chart-note"></div>
+    </section>
+
+    <!-- 帳戶 -->
+    <section id="view-account" class="view" aria-label="交易所帳戶">
+      <div id="account-list"></div>
+    </section>
+
+    <!-- 設定 -->
+    <section id="view-settings" class="view" aria-label="設定">
+      <div class="card">
+        <h2>顯示</h2>
+        <label class="field">漲跌顏色
+          <select id="set-color">
+            <option value="bw">黑白（漲白、跌黑）</option>
+            <option value="gr">綠漲紅跌（國際習慣）</option>
+            <option value="rg">紅漲綠跌（台股習慣）</option>
+          </select>
+        </label>
+        <div class="field">均線週期
+          <div class="inline3">
+            <input id="set-ma0" type="number" inputmode="numeric" min="1" max="500">
+            <input id="set-ma1" type="number" inputmode="numeric" min="1" max="500">
+            <input id="set-ma2" type="number" inputmode="numeric" min="1" max="500">
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>備份</h2>
+        <p class="hint">備份包含自選清單和設定，不含交易所金鑰。換手機或重裝前先匯出一份。</p>
+        <div class="btn-row">
+          <button id="btn-export" class="btn" type="button">匯出備份</button>
+          <button id="btn-copy" class="btn" type="button">複製備份文字</button>
+        </div>
+        <div class="btn-row">
+          <label class="btn file-btn">匯入備份檔<input id="file-import" type="file" accept=".json,application/json"></label>
+          <button id="btn-paste" class="btn" type="button">貼上備份文字</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>交易所唯讀金鑰</h2>
+        <p class="warn-box">只貼「唯讀」權限的金鑰。不要開啟交易或提領權限。金鑰只存在這台裝置，不會匯出、不會上傳，每台裝置要各自貼一次。</p>
+        <div id="key-forms"></div>
+      </div>
+
+      <div class="card">
+        <h2>App 帳號同步</h2>
+        <p class="hint">登入後，自選清單和設定會在 iPhone、iPad、電腦之間同步。不登入也能正常使用。</p>
+        <details id="supa-details">
+          <summary>雲端設定（Supabase）</summary>
+          <label class="field">Supabase 專案網址
+            <input id="supa-url" type="url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://xxxx.supabase.co">
+          </label>
+          <label class="field">anon public key
+            <input id="supa-key" type="text" autocapitalize="off" spellcheck="false" placeholder="eyJ...">
+          </label>
+          <button id="btn-supa-save" class="btn" type="button">儲存雲端設定</button>
+        </details>
+        <div id="auth-box"></div>
+        <p id="sync-msg" class="hint"></p>
+      </div>
+
+      <div class="card">
+        <h2>關於</h2>
+        <p class="hint" id="about"></p>
+        <p class="hint">圖表使用 <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView</a> 開源的 Lightweight Charts™（Apache 2.0 授權）。</p>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar" id="tabbar">
+    <button type="button" data-view="watch" class="active"><span class="ico">☰</span><span>自選</span></button>
+    <button type="button" data-view="chart"><span class="ico">▥</span><span>圖表</span></button>
+    <button type="button" data-view="account"><span class="ico">◎</span><span>帳戶</span></button>
+    <button type="button" data-view="settings"><span class="ico">⚙︎</span><span>設定</span></button>
+  </nav>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <p id="modal-text"></p>
+      <textarea id="modal-input" class="hidden" rows="6" spellcheck="false"></textarea>
+      <div id="modal-buttons" class="btn-row"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+  <button id="update-banner" class="update-banner hidden" type="button">有新版本，點這裡更新（資料會保留）</button>
+
+  <script src="vendor/lightweight-charts.standalone.production.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/indicators.js"></script>
+  <script src="js/exchanges.js"></script>
+  <script src="js/private.js"></script>
+  <script src="js/sync.js"></script>
+  <script src="js/chart.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
