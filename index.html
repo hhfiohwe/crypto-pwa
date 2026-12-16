@@ -28,6 +28,26 @@
   <main id="main">
     <!-- 自選清單 -->
     <section id="view-watch" class="view active" aria-label="自選清單">
+      <div class="seg wide" id="watch-mode" role="group" aria-label="清單或選幣器">
+        <button type="button" data-v="list" class="on">清單</button>
+        <button type="button" data-v="screen">選幣器</button>
+      </div>
+      <div id="watch-list-pane">
+      <div class="list-tabs" id="list-tabs" role="group" aria-label="清單"></div>
+      <div class="list-tools hidden" id="list-tools">
+        <button type="button" class="btn sm" id="btn-list-rename">清單改名</button>
+        <button type="button" class="btn sm danger" id="btn-list-del">刪除這份清單</button>
+      </div>
+      <div class="sort-row">
+        <label>排序
+          <select id="watch-sort">
+            <option value="manual">自訂順序</option>
+            <option value="chgDesc">漲幅由大到小</option>
+            <option value="chgAsc">跌幅由大到小</option>
+            <option value="name">名稱</option>
+          </select>
+        </label>
+      </div>
       <form id="add-form" class="add-form hidden" autocomplete="off">
         <input id="add-base" type="text" inputmode="latin" autocapitalize="characters" spellcheck="false" placeholder="幣種，例如 SOL" maxlength="12" required>
         <select id="add-quote" aria-label="計價幣">
@@ -37,7 +57,9 @@
       </form>
       <div class="ex-status" id="ex-status"></div>
       <ul id="watchlist" class="watchlist"></ul>
-      <p id="watch-empty" class="empty hidden">清單是空的。按右上角「編輯」加入幣種。</p>
+      <p id="watch-empty" class="empty hidden">清單是空的。按右上角「編輯」加入幣種，或用「選幣器」找幣。</p>
+      </div>
+      <div id="watch-screen-pane" class="hidden"></div>
     </section>
 
     <!-- K 線圖 -->
@@ -54,17 +76,37 @@
         </div>
         <div class="row scroll">
           <div class="seg" id="seg-tf" role="group" aria-label="週期">
+            <button type="button" data-v="1s">1秒</button>
+            <button type="button" data-v="5s">5秒</button>
+            <button type="button" data-v="15s">15秒</button>
+            <button type="button" data-v="30s">30秒</button>
             <button type="button" data-v="1m">1分</button>
+            <button type="button" data-v="3m">3分</button>
             <button type="button" data-v="5m">5分</button>
             <button type="button" data-v="15m">15分</button>
+            <button type="button" data-v="30m">30分</button>
             <button type="button" data-v="1h">1時</button>
+            <button type="button" data-v="2h">2時</button>
             <button type="button" data-v="4h">4時</button>
+            <button type="button" data-v="12h">12時</button>
             <button type="button" data-v="1d">日</button>
+            <button type="button" data-v="1w">週</button>
+          </div>
+        </div>
+        <div class="row scroll">
+          <div class="seg" id="seg-more" role="group" aria-label="圖表設定">
+            <button type="button" data-v="studies">指標庫</button>
+            <button type="button" data-v="type">K線種類</button>
+            <button type="button" data-v="scale">座標</button>
+            <button type="button" data-v="layout">多圖</button>
+            <button type="button" data-v="compare">比較</button>
+            <button type="button" data-v="export">匯出</button>
           </div>
           <div class="seg" id="seg-tools" role="group" aria-label="工具">
             <button type="button" data-v="draw">畫線</button>
             <button type="button" data-v="alert">警報</button>
             <button type="button" data-v="replay">回放</button>
+            <button type="button" data-v="addlist">加入清單</button>
           </div>
         </div>
         <div class="row scroll">
@@ -85,14 +127,27 @@
         </div>
         <div class="row scroll tool-bar hidden" id="draw-bar">
           <div class="seg" id="seg-draw" role="group" aria-label="畫線工具">
-            <button type="button" data-v="hline">水平線</button>
             <button type="button" data-v="trend">趨勢線</button>
+            <button type="button" data-v="hline">水平線</button>
+            <button type="button" data-v="hray">水平射線</button>
+            <button type="button" data-v="vline">垂直線</button>
             <button type="button" data-v="ray">射線</button>
+            <button type="button" data-v="xline">延長線</button>
+            <button type="button" data-v="arrow">箭頭</button>
+            <button type="button" data-v="channel">平行通道</button>
             <button type="button" data-v="rect">方框</button>
+            <button type="button" data-v="measure">測量</button>
             <button type="button" data-v="fib">斐波那契</button>
+            <button type="button" data-v="fibext">斐波延伸</button>
+            <button type="button" data-v="pitchfork">叉子線</button>
+            <button type="button" data-v="long">做多</button>
+            <button type="button" data-v="short">做空</button>
+            <button type="button" data-v="text">文字</button>
             <button type="button" data-v="alert">點圖設警報</button>
             <button type="button" data-v="erase">刪除</button>
           </div>
+          <label class="color-pick" aria-label="畫線顏色"><input type="color" id="draw-color" value="#e8e8e8"></label>
+          <button type="button" class="btn sm" id="btn-draw-hide">隱藏畫線</button>
           <button type="button" class="btn sm danger" id="btn-draw-clear">全部清除</button>
           <button type="button" class="btn sm" id="btn-draw-done">完成</button>
         </div>
@@ -111,9 +166,11 @@
           <button type="button" class="btn sm" id="rp-exit">結束回放</button>
         </div>
       </div>
-      <div class="chart-wrap">
-        <div id="chart" class="chart"></div>
-        <div id="chart-legend" class="chart-legend"></div>
+      <div class="chart-wrap grid lay-1" id="chart-grid">
+        <div class="chart-cell" data-slot="0">
+          <div id="chart" class="chart"></div>
+          <div id="chart-legend" class="chart-legend"></div>
+        </div>
       </div>
       <div id="chart-note" class="chart-note"></div>
     </section>
@@ -279,6 +336,7 @@
   <script src="js/book.js"></script>
   <script src="js/futures.js"></script>
   <script src="js/alerts.js"></script>
+  <script src="js/studies.js"></script>
   <script src="js/chart.js"></script>
   <script src="js/domview.js"></script>
   <script src="js/app.js"></script>

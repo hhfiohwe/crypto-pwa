@@ -106,7 +106,7 @@
 
   function push(s) {
     var d = Store.data;
-    var payload = { schemaVersion: d.schemaVersion, updatedAt: d.updatedAt, watchlist: d.watchlist, settings: d.settings, alerts: d.alerts, drawings: d.drawings };
+    var payload = { schemaVersion: d.schemaVersion, updatedAt: d.updatedAt, watchlist: d.watchlist, settings: d.settings, alerts: d.alerts, drawings: d.drawings, lists: d.lists };
     return api('/rest/v1/user_data?on_conflict=user_id', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + s.access_token, Prefer: 'resolution=merge-duplicates,return=minimal' },

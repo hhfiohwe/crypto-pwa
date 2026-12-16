@@ -22,7 +22,17 @@
     '15m': { binance: '15m', okx: '15m', bybit: '15min', sec: 900 },
     '1h':  { binance: '1h',  okx: '1H',  bybit: '1h',    sec: 3600 },
     '4h':  { binance: '4h',  okx: '4H',  bybit: '4h',    sec: 14400 },
-    '1d':  { binance: '1d',  okx: '1D',  bybit: '1d',    sec: 86400 }
+    '1d':  { binance: '1d',  okx: '1D',  bybit: '1d',    sec: 86400 },
+    // 3.0 新週期：用最接近的未平倉量資料週期
+    '1s':  { binance: '5m',  okx: '5m',  bybit: '5min',  sec: 300 },
+    '5s':  { binance: '5m',  okx: '5m',  bybit: '5min',  sec: 300 },
+    '15s': { binance: '5m',  okx: '5m',  bybit: '5min',  sec: 300 },
+    '30s': { binance: '5m',  okx: '5m',  bybit: '5min',  sec: 300 },
+    '3m':  { binance: '5m',  okx: '5m',  bybit: '5min',  sec: 300 },
+    '30m': { binance: '30m', okx: '15m', bybit: '30min', sec: 1800 },
+    '2h':  { binance: '2h',  okx: '1H',  bybit: '1h',    sec: 7200 },
+    '12h': { binance: '12h', okx: '4H',  bybit: '4h',    sec: 43200 },
+    '1w':  { binance: '1d',  okx: '1D',  bybit: '1d',    sec: 86400 }
   };
 
   var st = null;

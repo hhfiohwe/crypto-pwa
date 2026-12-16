@@ -17,14 +17,47 @@
   var BYBIT_WS = 'wss://stream.bybit.com/v5/public/spot';
 
   // 時間週期對照
+  // 秒級（seconds:true）只有幣安有歷史資料：用幣安 1 秒 K 線自己合成 5、15、30 秒。
   var TF = {
-    '1m':  { sec: 60,    binance: '1m',  okx: '1m',  bybit: '1'   },
-    '5m':  { sec: 300,   binance: '5m',  okx: '5m',  bybit: '5'   },
-    '15m': { sec: 900,   binance: '15m', okx: '15m', bybit: '15'  },
-    '1h':  { sec: 3600,  binance: '1h',  okx: '1H',  bybit: '60'  },
-    '4h':  { sec: 14400, binance: '4h',  okx: '4H',  bybit: '240' },
-    '1d':  { sec: 86400, binance: '1d',  okx: '1Dutc', bybit: 'D' }
+    '1s':  { sec: 1,     binance: '1s',  okx: null,  bybit: null, seconds: true, label: '1秒' },
+    '5s':  { sec: 5,     binance: '1s',  okx: null,  bybit: null, seconds: true, label: '5秒' },
+    '15s': { sec: 15,    binance: '1s',  okx: null,  bybit: null, seconds: true, label: '15秒' },
+    '30s': { sec: 30,    binance: '1s',  okx: null,  bybit: null, seconds: true, label: '30秒' },
+    '1m':  { sec: 60,    binance: '1m',  okx: '1m',  bybit: '1',   label: '1分' },
+    '3m':  { sec: 180,   binance: '3m',  okx: '3m',  bybit: '3',   label: '3分' },
+    '5m':  { sec: 300,   binance: '5m',  okx: '5m',  bybit: '5',   label: '5分' },
+    '15m': { sec: 900,   binance: '15m', okx: '15m', bybit: '15',  label: '15分' },
+    '30m': { sec: 1800,  binance: '30m', okx: '30m', bybit: '30',  label: '30分' },
+    '1h':  { sec: 3600,  binance: '1h',  okx: '1H',  bybit: '60',  label: '1時' },
+    '2h':  { sec: 7200,  binance: '2h',  okx: '2H',  bybit: '120', label: '2時' },
+    '4h':  { sec: 14400, binance: '4h',  okx: '4H',  bybit: '240', label: '4時' },
+    '12h': { sec: 43200, binance: '12h', okx: '12Hutc', bybit: '720', label: '12時' },
+    '1d':  { sec: 86400, binance: '1d',  okx: '1Dutc', bybit: 'D', label: '日' },
+    '1w':  { sec: 604800, binance: '1w', okx: '1Wutc', bybit: 'W', label: '週' }
   };
+  var TF_ORDER = ['1s', '5s', '15s', '30s', '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '12h', '1d', '1w'];
+  // 週線：幣安、Bybit 從週一 0 點（UTC）開始；1970/1/1 是週四，所以要位移 4 天
+  function bucketStart(t, tfSec) {
+    if (tfSec === 604800) return Math.floor((t - 345600) / 604800) * 604800 + 345600;
+    return Math.floor(t / tfSec) * tfSec;
+  }
+  // 1 秒 K 線合成較長的秒級 K 線
+  function aggSeconds(rows, tfSec) {
+    if (tfSec === 1) return rows;
+    var out = [], cur = null;
+    rows.forEach(function (r) {
+      var b = Math.floor(r.time / tfSec) * tfSec;
+      if (!cur || cur.time !== b) {
+        cur = { time: b, open: r.open, high: r.high, low: r.low, close: r.close, volume: r.volume, buyVol: r.buyVol };
+        out.push(cur);
+      } else {
+        cur.high = Math.max(cur.high, r.high); cur.low = Math.min(cur.low, r.low); cur.close = r.close;
+        cur.volume += r.volume;
+        if (cur.buyVol !== undefined && r.buyVol !== undefined) cur.buyVol += r.buyVol; else cur.buyVol = undefined;
+      }
+    });
+    return out;
+  }
 
   function sym(ex, base, quote) {
     if (ex === 'okx') return base + '-' + quote;
@@ -91,7 +124,26 @@
     limit = limit || 500;
     var t = TF[tf];
     var p;
-    if (ex === 'binance') {
+    if (!t) return Promise.reject(ExError('http', '不支援這個週期'));
+    if (t.seconds && ex !== 'binance') return Promise.reject(ExError('unlisted', NAMES[ex] + '沒有秒級 K 線'));
+    if (t.seconds) {
+      // 幣安 1 秒 K 線一次最多 1000 根，往前多拿幾頁再合成
+      var pages = Math.max(1, Math.min(8, Math.ceil(limit * t.sec / 1000))), all = [];
+      var page = function (endMs, left) {
+        return binanceGet('/api/v3/klines?symbol=' + sym(ex, base, quote) + '&interval=1s&limit=1000' + (endMs ? '&endTime=' + endMs : '')).then(function (j) {
+          if (!Array.isArray(j)) throw ExError('unlisted', '幣安沒有這個交易對');
+          var rows = j.map(function (k) { return { time: Math.floor(k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5], buyVol: k[9] !== undefined ? +k[9] : undefined }; });
+          all = rows.concat(all);
+          if (left > 1 && rows.length >= 1000) return page(rows[0].time * 1000 - 1, left - 1);
+        });
+      };
+      p = page(0, pages).then(function () {
+        var map = {};
+        all.forEach(function (r) { map[r.time] = r; });
+        var rows = Object.keys(map).map(Number).sort(function (a, b) { return a - b; }).map(function (k) { return map[k]; });
+        return aggSeconds(rows, t.sec);
+      });
+    } else if (ex === 'binance') {
       p = binanceGet('/api/v3/klines?symbol=' + sym(ex, base, quote) + '&interval=' + t.binance + '&limit=' + Math.min(limit, 1000))
         .then(function (j) {
           if (!Array.isArray(j)) throw ExError('unlisted', '幣安沒有這個交易對');
@@ -179,6 +231,48 @@
           if (pr) out[pairKey(pr.base, pr.quote)] = { last: +t.lastPrice, changePct: +t.price24hPcnt * 100 };
         });
         return out;
+      });
+    }
+    return p.then(function (r) { markRest(ex, true); return r; }, function (err) { markRest(ex, false, err); throw err; });
+  }
+
+  /* 選幣器用：整個交易所的現貨 24 小時行情。回傳 [{base, quote, last, changePct, high, low, quoteVol}] */
+  var QUOTES = ['USDT', 'USDC', 'FDUSD', 'BTC', 'ETH', 'BNB', 'EUR', 'TRY', 'BRL', 'JPY', 'DAI', 'TUSD'];
+  function splitSym(s) {
+    for (var i = 0; i < QUOTES.length; i++) {
+      var q = QUOTES[i];
+      if (s.length > q.length && s.slice(-q.length) === q) return { base: s.slice(0, -q.length), quote: q };
+    }
+    return null;
+  }
+  function fetchAllTickers(ex) {
+    var p;
+    if (ex === 'binance') {
+      p = binanceGet('/api/v3/ticker/24hr?type=FULL').then(function (j) {
+        if (!Array.isArray(j)) throw ExError('http', '幣安回應錯誤');
+        return j.map(function (t) {
+          var sp = splitSym(t.symbol);
+          if (!sp || !(+t.lastPrice > 0) || +t.count === 0) return null;
+          return { base: sp.base, quote: sp.quote, last: +t.lastPrice, changePct: +t.priceChangePercent, high: +t.highPrice, low: +t.lowPrice, quoteVol: +t.quoteVolume };
+        }).filter(Boolean);
+      });
+    } else if (ex === 'okx') {
+      p = getJSON(OKX_REST + '/api/v5/market/tickers?instType=SPOT').then(function (j) {
+        if (!j || j.code !== '0') throw ExError('http', 'OKX 回應錯誤');
+        return j.data.map(function (t) {
+          var pr = t.instId.split('-'), last = +t.last;
+          if (pr.length !== 2 || !(last > 0)) return null;
+          return { base: pr[0], quote: pr[1], last: last, changePct: +t.open24h ? (last - +t.open24h) / +t.open24h * 100 : 0, high: +t.high24h, low: +t.low24h, quoteVol: +t.volCcy24h };
+        }).filter(Boolean);
+      });
+    } else {
+      p = getJSON(BYBIT_REST + '/v5/market/tickers?category=spot').then(function (j) {
+        if (!j || j.retCode !== 0) throw ExError('http', 'Bybit 回應錯誤');
+        return j.result.list.map(function (t) {
+          var sp = splitSym(t.symbol);
+          if (!sp || !(+t.lastPrice > 0)) return null;
+          return { base: sp.base, quote: sp.quote, last: +t.lastPrice, changePct: +t.price24hPcnt * 100, high: +t.highPrice24h, low: +t.lowPrice24h, quoteVol: +t.turnover24h };
+        }).filter(Boolean);
       });
     }
     return p.then(function (r) { markRest(ex, true); return r; }, function (err) { markRest(ex, false, err); throw err; });
@@ -337,6 +431,28 @@
   function klineStream(ex, base, quote, tf, onCandle) {
     var t = TF[tf], s = sym(ex, base, quote);
     var sock;
+    if (!t || (t.seconds && ex !== 'binance')) return { close: function () {} };
+    if (t.seconds) {
+      // 幣安 1 秒 K 線：同一個區間內的每一秒記下來，合成目前這根
+      var secs = {}, curB = null;
+      sock = new ManagedSocket({
+        url: BINANCE_WS,
+        buildUrl: function (u) { return u + '?streams=' + s.toLowerCase() + '@kline_1s'; },
+        onMessage: function (m) {
+          var k = m && m.data && m.data.k;
+          if (!k) return;
+          var r = { time: Math.floor(k.t / 1000), open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v, buyVol: k.V !== undefined ? +k.V : undefined };
+          var b = Math.floor(r.time / t.sec) * t.sec;
+          if (b !== curB) { curB = b; secs = {}; }
+          secs[r.time] = r;
+          var rows = Object.keys(secs).map(Number).sort(function (a, b2) { return a - b2; }).map(function (x) { return secs[x]; });
+          var agg = aggSeconds(rows, t.sec);
+          if (agg.length) onCandle(agg[agg.length - 1]);
+        }
+      });
+      sock.start();
+      return { close: function () { sock.stop(); } };
+    }
     if (ex === 'binance') {
       sock = new ManagedSocket({
         url: BINANCE_WS,
@@ -405,7 +521,7 @@
   }
 
   window.Exchanges = {
-    LIST: LIST, NAMES: NAMES, TF: TF,
+    LIST: LIST, NAMES: NAMES, TF: TF, TF_ORDER: TF_ORDER, bucketStart: bucketStart, aggSeconds: aggSeconds, fetchAllTickers: fetchAllTickers,
     sym: sym, pairKey: pairKey,
     status: status,
     onStatus: function (fn) { statusListeners.push(fn); },

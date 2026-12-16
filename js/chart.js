@@ -4,6 +4,8 @@
  */
 (function () {
   'use strict';
+  /* 3.0：改成可以開好幾張圖（多圖版面）。window.ChartView 是第一張（主圖，訂單流只在這張），
+   * ChartView.create() 再開其他張。另加：K 線種類、對數／百分比座標、疊加比較、指標庫、更多畫線、匯出。 */
 
   var LWC = window.LightweightCharts;
   var Ex = window.Exchanges;
@@ -26,6 +28,103 @@
     { color: '#7a7a7a', lineStyle: 1 }
   ];
   var FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+  var FIBEXT = [0, 0.382, 0.618, 1, 1.272, 1.618, 2, 2.618];
+  var ONE_PT = ['hline', 'vline', 'hray', 'text'], THREE_PT = ['channel', 'fibext', 'pitchfork', 'long', 'short'];
+  var TIME_TYPES = ['candle', 'hollow', 'bar', 'line', 'area', 'baseline', 'heikin'];
+  var SCALE_MODE = { normal: 0, log: 1, percent: 2, indexed: 3 };
+  var STUDY_COLORS = ['#f2c94c', '#56ccf2', '#bb6bd9', '#6fcf97', '#f2994a', '#eb5757', '#e0e0e0', '#9b9b9b'];
+  var CMP_COLORS = ['#f2c94c', '#56ccf2', '#bb6bd9'];
+  var FLOW_KEYS = ['footprint', 'delta', 'cvd', 'vprofile', 'heatmap', 'bubbles', 'liq', 'oi'];
+  var FLOW_NAMES = { footprint: '足跡', delta: 'Delta', cvd: '累積Δ', vprofile: '分佈', heatmap: '熱力', bubbles: '大單', liq: '爆倉', oi: 'OI' };
+
+  /* ---------- K 線轉換：平均 K、磚形、範圍 K、新價線 ---------- */
+  function niceNum(x) {
+    if (!(x > 0)) return 0;
+    var e = Math.pow(10, Math.floor(Math.log(x) / Math.LN10)), f = x / e;
+    return (f < 1.5 ? 1 : f < 2.25 ? 2 : f < 3.5 ? 2.5 : f < 7.5 ? 5 : 10) * e;
+  }
+  function atrOf(v, n) {
+    if (v.length < 2) return v.length ? v[0].high - v[0].low : 0;
+    var s = 0, k = 0;
+    for (var i = Math.max(1, v.length - n); i < v.length; i++) {
+      var pc = v[i - 1].close;
+      s += Math.max(v[i].high - v[i].low, Math.abs(v[i].high - pc), Math.abs(v[i].low - pc)); k++;
+    }
+    return k ? s / k : 0;
+  }
+  function heikin(v) {
+    var out = [], po, pc;
+    for (var i = 0; i < v.length; i++) {
+      var c = v[i], hc = (c.open + c.high + c.low + c.close) / 4;
+      var ho = i ? (po + pc) / 2 : (c.open + c.close) / 2;
+      out.push(Object.assign({}, c, { open: ho, close: hc, high: Math.max(c.high, ho, hc), low: Math.min(c.low, ho, hc), rawClose: c.close }));
+      po = ho; pc = hc;
+    }
+    return out;
+  }
+  // 合成 K 線的時間必須一直往後，同一根原始 K 線裡長出好幾塊時，每塊往後推 1 秒
+  function pushBar(out, t, o, h, l, cl, vol, src) {
+    var last = out[out.length - 1];
+    var tt = last && t <= last.time ? last.time + 1 : t;
+    out.push({ time: tt, open: o, high: h, low: l, close: cl, volume: vol, srcTime: src });
+  }
+  function renko(v, box) {
+    var out = [];
+    if (!v.length || !(box > 0)) return out;
+    var top = Math.round(v[0].close / box) * box, bot = top, vol = 0;
+    for (var i = 0; i < v.length && out.length < 4000; i++) {
+      var c = v[i]; vol += c.volume || 0;
+      while (c.close >= top + box && out.length < 4000) { pushBar(out, c.time, top, top + box, top, top + box, vol, c.time); vol = 0; bot = top; top += box; }
+      while (c.close <= bot - box && out.length < 4000) { pushBar(out, c.time, bot, bot, bot - box, bot - box, vol, c.time); vol = 0; top = bot; bot -= box; }
+    }
+    return out;
+  }
+  function rangeBars(v, R) {
+    var out = [];
+    if (!v.length || !(R > 0)) return out;
+    var cur = { o: v[0].open, h: v[0].open, l: v[0].open }, vol = 0;
+    function walk(target, t) {
+      var guard = 0;
+      while (guard++ < 500 && out.length < 4000) {
+        if (target > cur.h) {
+          if (target - cur.l >= R) { var p = cur.l + R; pushBar(out, t, cur.o, p, cur.l, p, vol, t); vol = 0; cur = { o: p, h: p, l: p }; continue; }
+          cur.h = target;
+        } else if (target < cur.l) {
+          if (cur.h - target >= R) { var q = cur.h - R; pushBar(out, t, cur.o, cur.h, q, q, vol, t); vol = 0; cur = { o: q, h: q, l: q }; continue; }
+          cur.l = target;
+        }
+        break;
+      }
+    }
+    for (var i = 0; i < v.length; i++) {
+      var c = v[i]; vol += c.volume || 0;
+      var path = c.close >= c.open ? [c.open, c.low, c.high, c.close] : [c.open, c.high, c.low, c.close];
+      path.forEach(function (pp) { walk(pp, c.time); });
+    }
+    return out;
+  }
+  function lineBreak(v, n) {
+    var out = [];
+    if (!v.length) return out;
+    var lines = [], vol = 0, start = v[0].open;
+    for (var i = 0; i < v.length && out.length < 4000; i++) {
+      var c = v[i]; vol += c.volume || 0;
+      if (!lines.length) {
+        if (c.close !== start) { lines.push({ o: start, c: c.close }); pushBar(out, c.time, start, Math.max(start, c.close), Math.min(start, c.close), c.close, vol, c.time); vol = 0; }
+        continue;
+      }
+      var last = lines.slice(-n), hi = -Infinity, lo = Infinity;
+      last.forEach(function (L) { hi = Math.max(hi, L.o, L.c); lo = Math.min(lo, L.o, L.c); });
+      var prev = lines[lines.length - 1], o = null;
+      if (c.close > hi) o = Math.max(prev.o, prev.c);
+      else if (c.close < lo) o = Math.min(prev.o, prev.c);
+      if (o === null) continue;
+      lines.push({ o: o, c: c.close });
+      pushBar(out, c.time, o, Math.max(o, c.close), Math.min(o, c.close), c.close, vol, c.time);
+      vol = 0;
+    }
+    return out;
+  }
 
   function precisionFor(p) {
     if (!p || !isFinite(p)) return 2;
@@ -36,7 +135,9 @@
     return 8;
   }
 
+  function makeChart(isMain) {
   var state = {
+    isMain: isMain, crossFns: [], rangeFns: [], syncing: 0, cmp: {}, cmpStreams: [], stSeries: {}, studyRes: null, raw: [],
     el: null, legendEl: null, noteEl: null,
     chart: null, series: {}, streams: [], layers: {}, alertLines: [],
     opts: null, byEx: {}, full: [], view: [], tArr: [], main: null, used: [],
@@ -55,11 +156,13 @@
   function closeStreams() {
     state.streams.forEach(function (s) { s.close(); });
     state.streams = [];
+    state.cmpStreams.forEach(function (s) { s.close(); });
+    state.cmpStreams = [];
   }
 
   function destroyChart() {
     if (state.chart) { state.chart.remove(); state.chart = null; }
-    state.series = {}; state.layers = {}; state.alertLines = [];
+    state.series = {}; state.layers = {}; state.alertLines = []; state.stSeries = {};
   }
 
   function setNote(html) { if (state.noteEl) state.noteEl.innerHTML = html; }
@@ -67,23 +170,56 @@
   function flowExs() { return state.opts.exchange === 'combined' ? Ex.LIST.slice() : [state.opts.exchange]; }
   function pairKey() { return state.opts.base + '/' + state.opts.quote; }
   function anyFlowInd(o) { var i = o.indicators; return i.footprint || i.delta || i.cvd || i.vprofile || i.bubbles; }
+  function timeBased() { return TIME_TYPES.indexOf(state.opts.chartType) >= 0; }
 
-  /* 開圖。opts: {base, quote, exchange, tf, indicators, maPeriods, colorMode, flow} */
+  /* 整理開圖選項：秒級只有幣安有；訂單流只在主圖、而且只配一般時間軸的 K 線 */
+  function normalize(opts) {
+    var o = Object.assign({}, opts);
+    o.indicators = Object.assign({}, opts.indicators || {});
+    if (!Ex.TF[o.tf]) o.tf = '1h';
+    if (TIME_TYPES.indexOf(o.chartType) < 0 && ['renko', 'range', 'linebreak'].indexOf(o.chartType) < 0) o.chartType = 'candle';
+    if (!SCALE_MODE.hasOwnProperty(o.scaleMode)) o.scaleMode = 'normal';
+    o.compare = Array.isArray(o.compare) ? o.compare.slice(0, 3) : [];
+    o.studies = Array.isArray(o.studies) ? o.studies : [];
+    o.notes = [];
+    var sec = !!Ex.TF[o.tf].seconds;
+    if (sec && o.exchange !== 'binance') { o.notes.push('秒級 K 線只有幣安有，這張圖改用幣安的資料'); o.exchange = 'binance'; }
+    var tb = TIME_TYPES.indexOf(o.chartType) >= 0;
+    var off = [];
+    FLOW_KEYS.forEach(function (k) {
+      if (!o.indicators[k]) return;
+      var ok = isMain && tb;
+      if (k === 'vprofile') ok = tb;
+      if ((k === 'footprint' || k === 'delta' || k === 'cvd' || k === 'bubbles') && (sec || o.tf === '1w')) ok = false;
+      if (k === 'oi' && sec) ok = false;
+      if (!ok) { o.indicators[k] = false; off.push(FLOW_NAMES[k]); }
+    });
+    if (off.length) o.notes.push(off.join('、') + '：' + (!tb ? '這種 K 線沒有固定時間，不能疊加' : !isMain ? '只在第一張圖顯示' : '這個週期不支援'));
+    if (o.compare.length && !tb) { o.notes.push('疊加比較只能用在一般時間軸的 K 線'); o.compare = []; }
+    return o;
+  }
+
+  /* 開圖。opts: {base, quote, exchange, tf, indicators, maPeriods, colorMode, flow, chartType, scaleMode, invertScale, compare, studies, renkoBox, rangePct} */
   function show(opts) {
     var token = ++state.token;
     closeStreams();
     stopReplay(true);
+    opts = normalize(opts);
     state.opts = opts;
+    state.cmp = {};
     state.byEx = {};
     state.histOk = {};
     state.errors = {};
     state.vp = null; state.vpKey = '';
     setNote('載入中…');
-    // 訂單流、掛單簿、合約資料都跟著目前這個幣
-    Flow.setPair(opts.base, opts.quote);
-    Book.setPair(opts.base, opts.quote);
-    Futures.setPair(opts.base, opts.quote);
-    state.agg = new Flow.Agg(flowExs(), Ex.TF[opts.tf].sec);
+    // 訂單流、掛單簿、合約資料都跟著主圖這個幣
+    if (isMain) {
+      Flow.setPair(opts.base, opts.quote);
+      Book.setPair(opts.base, opts.quote);
+      Futures.setPair(opts.base, opts.quote);
+    }
+    var aggOk = isMain && !Ex.TF[opts.tf].seconds && opts.tf !== '1w' && TIME_TYPES.indexOf(opts.chartType) >= 0;
+    state.agg = aggOk ? new Flow.Agg(flowExs(), Ex.TF[opts.tf].sec) : null;
     if (opts.indicators.oi) Futures.loadOI(opts.tf).then(function () { if (token === state.token) { refreshData(false); writeNote(); } });
     var exs = opts.exchange === 'combined' ? Ex.LIST.slice() : [opts.exchange];
     var errors = {};
@@ -100,6 +236,33 @@
         state.streams.push(Ex.klineStream(ex, opts.base, opts.quote, opts.tf, function (c) { onLive(ex, c, token); }));
       });
       startTimer();
+      loadCompare(token);
+    });
+  }
+
+  /* 疊加比較：在同一張圖畫其他幣的收盤價（百分比座標） */
+  function loadCompare(token) {
+    var o = state.opts;
+    o.compare.forEach(function (key) {
+      var pq = key.split('/');
+      if (pq[0] === o.base && pq[1] === o.quote) return;
+      var exs = o.exchange === 'combined' ? Ex.LIST.slice() : [o.exchange];
+      var tryEx = function (i) {
+        if (i >= exs.length) { state.cmp[key] = { rows: [], err: true }; writeNote(); return; }
+        Ex.fetchCandles(exs[i], pq[0], pq[1], o.tf, 500).then(function (rows) {
+          if (token !== state.token) return;
+          if (!rows.length) return tryEx(i + 1);
+          state.cmp[key] = { rows: rows, ex: exs[i] };
+          state.cmpStreams.push(Ex.klineStream(exs[i], pq[0], pq[1], o.tf, function (c) {
+            if (token !== state.token || !state.cmp[key]) return;
+            upsert(state.cmp[key].rows, c);
+            if (!state.replay.active) refreshCompare();
+          }));
+          if (!state.series.cmp || !state.series.cmp[key]) { build(); writeNote(); }
+          else refreshCompare();
+        }, function () { if (token === state.token) tryEx(i + 1); });
+      };
+      tryEx(0);
     });
   }
 
@@ -112,7 +275,11 @@
     var o = state.opts;
     if (!o) return;
     var errors = state.errors || {};
-    var parts = [];
+    var parts = (o.notes || []).map(function (n) { return '<span class="warn">' + escapeHtml(n) + '</span>'; });
+    Object.keys(state.cmp).forEach(function (k) { if (state.cmp[k].err) parts.push('<span class="warn">比較 ' + escapeHtml(k) + '：拿不到資料</span>'); });
+    if (state.studyErr) parts.push('<span class="warn">' + escapeHtml(state.studyErr) + '</span>');
+    if (o.chartType === 'renko' && state.boxInfo) parts.push('磚形圖：每塊 ' + fmtPrice(state.boxInfo));
+    if (o.chartType === 'range' && state.boxInfo) parts.push('範圍 K：每根 ' + fmtPrice(state.boxInfo));
     if (state.replay.active) {
       var rc = state.view[state.view.length - 1];
       parts.push('<b>回放中</b>　目前到 ' + (rc ? fmtTime(rc.time * 1000) : '—') + '（K 線一根一根重播，足跡、Delta、熱力圖也只顯示到這個時間）');
@@ -174,6 +341,20 @@
       if (state.replay.idx > state.full.length - 1) state.replay.idx = state.full.length - 1;
       state.view = state.full.slice(0, state.replay.idx + 1);
     } else state.view = state.full;
+    state.raw = state.view;
+    var t = o.chartType;
+    state.boxInfo = 0;
+    if (t === 'heikin') state.view = heikin(state.raw);
+    else if (t === 'renko' || t === 'range') {
+      var last = state.raw.length ? state.raw[state.raw.length - 1].close : 0;
+      var size = t === 'renko' ? (o.renkoBox > 0 ? o.renkoBox : niceNum(atrOf(state.raw, 14))) :
+        (o.rangePct > 0 ? niceNum(last * o.rangePct / 100) : niceNum(atrOf(state.raw, 14) / 2));
+      var bars = t === 'renko' ? renko(state.raw, size) : rangeBars(state.raw, size);
+      // 塊太小、數量爆多時自動放大
+      for (var g = 0; g < 6 && bars.length >= 4000; g++) { size *= 2; bars = t === 'renko' ? renko(state.raw, size) : rangeBars(state.raw, size); }
+      state.boxInfo = size;
+      state.view = bars;
+    } else if (t === 'linebreak') state.view = lineBreak(state.raw, 3);
     state.tArr = state.view.map(function (c) { return c.time; });
   }
 
@@ -642,54 +823,143 @@
 
   /* 畫線 */
   function drawingsList() {
+    if (Store.data.settings.hideDrawings) return [];
     var d = Store.data.drawings[pairKey()];
     return Array.isArray(d) ? d : [];
   }
-  function geom(d, W) {
-    var xa = timeToX(d.a.t), ya = priceToY(d.a.p);
-    var g = { xa: xa, ya: ya };
-    if (d.b) { g.xb = timeToX(d.b.t); g.yb = priceToY(d.b.p); }
-    void W;
-    return g;
+  function P2(q) { return q ? { x: timeToX(q.t), y: priceToY(q.p) } : null; }
+  function okP(q) { return q && q.x !== null && q.y !== null && isFinite(q.x) && isFinite(q.y); }
+  function hexA(hex, a) {
+    var h = /^#([0-9a-f]{6})$/i.exec(hex || '');
+    if (!h) return 'rgba(232,232,232,' + a + ')';
+    var n = parseInt(h[1], 16);
+    return 'rgba(' + (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255) + ',' + a + ')';
   }
+  // 直線延伸到畫面邊緣：回傳兩端點
+  function extend(a, b, W, both) {
+    var dx = b.x - a.x, dy = b.y - a.y;
+    if (Math.abs(dx) < 1e-6) return [{ x: a.x, y: both ? -1e4 : a.y }, { x: a.x, y: dy >= 0 ? 1e4 : -1e4 }];
+    var k = dy / dx, x0 = both ? 0 : a.x, x1 = dx > 0 ? W : 0;
+    if (!both && dx < 0) x0 = a.x;
+    if (both) return [{ x: 0, y: a.y + (0 - a.x) * k }, { x: W, y: a.y + (W - a.x) * k }];
+    return [{ x: x0, y: a.y + (x0 - a.x) * k }, { x: x1, y: a.y + (x1 - a.x) * k }];
+  }
+  // 每種畫線的幾何：線段（給畫圖和點選）、方框（點進去算點到）
+  function shapes(d, W, H) {
+    var a = P2(d.a), b = P2(d.b), c = P2(d.c), sg = [], boxes = [], fills = [], labels = [], dashed = [];
+    var add = function (p, q) { if (okP(p) && okP(q)) sg.push([p.x, p.y, q.x, q.y]); };
+    if (!okP(a) && d.type !== 'vline') return null;
+    switch (d.type) {
+      case 'hline': if (a.y === null) return null; add({ x: 0, y: a.y }, { x: W, y: a.y }); labels.push([4, a.y - 3, fmtPrice(d.a.p), 'left']); break;
+      case 'vline': if (!a || a.x === null) return null; sg.push([a.x, 0, a.x, H]); break;
+      case 'hray': add(a, { x: W, y: a.y }); labels.push([a.x + 3, a.y - 3, fmtPrice(d.a.p), 'left']); break;
+      case 'text': boxes.push([a.x - 4, a.y - 16, a.x + 8 + Math.min(240, String(d.text || '').length * 12), a.y + 4]); break;
+      default:
+        if (!okP(b)) return null;
+        if (d.type === 'trend' || d.type === 'arrow') add(a, b);
+        else if (d.type === 'ray') { var e = extend(a, b, W, false); add(e[0], e[1]); }
+        else if (d.type === 'xline') { var e2 = extend(a, b, W, true); add(e2[0], e2[1]); }
+        else if (d.type === 'rect' || d.type === 'measure') {
+          var l = Math.min(a.x, b.x), r = Math.max(a.x, b.x), t = Math.min(a.y, b.y), bt = Math.max(a.y, b.y);
+          add({ x: l, y: t }, { x: r, y: t }); add({ x: l, y: bt }, { x: r, y: bt }); add({ x: l, y: t }, { x: l, y: bt }); add({ x: r, y: t }, { x: r, y: bt });
+          boxes.push([l, t, r, bt]); fills.push([l, t, r, bt, 0.08, null]);
+        } else if (d.type === 'fib') {
+          var x0 = Math.min(a.x, b.x);
+          FIB.forEach(function (rr) {
+            var p = d.b.p + (d.a.p - d.b.p) * rr, y = priceToY(p);
+            if (y === null) return;
+            add({ x: x0, y: y }, { x: W, y: y });
+            labels.push([x0 + 3, y - 3, (rr * 100).toFixed(1) + '%  ' + fmtPrice(p), 'left']);
+          });
+          dashed.push([a.x, a.y, b.x, b.y]);
+        } else if (THREE_PT.indexOf(d.type) >= 0) {
+          if (!okP(c)) { add(a, b); break; }
+          if (d.type === 'channel') {
+            var k = b.x === a.x ? 0 : (b.y - a.y) / (b.x - a.x), off = c.y - (a.y + (c.x - a.x) * k);
+            add(a, b); add({ x: a.x, y: a.y + off }, { x: b.x, y: b.y + off });
+            dashed.push([a.x, a.y + off / 2, b.x, b.y + off / 2]);
+            fills.push(['poly', [a.x, a.y, b.x, b.y, b.x, b.y + off, a.x, a.y + off], 0.07]);
+          } else if (d.type === 'fibext') {
+            var mv = d.b.p - d.a.p, xs = Math.min(c.x, b.x);
+            add(a, b); add(b, c);
+            FIBEXT.forEach(function (rr) {
+              var pp = d.c.p + mv * rr, yy = priceToY(pp);
+              if (yy === null) return;
+              add({ x: xs, y: yy }, { x: W, y: yy });
+              labels.push([xs + 3, yy - 3, (rr * 100).toFixed(1) + '%  ' + fmtPrice(pp), 'left']);
+            });
+          } else if (d.type === 'pitchfork') {
+            var m = { x: (b.x + c.x) / 2, y: (b.y + c.y) / 2 };
+            var me = extend(a, m, W, false); add(a, me[1]);
+            var dx = m.x - a.x, dy = m.y - a.y, far = dx === 0 ? 0 : (W - b.x) / dx;
+            if (dx > 0) { add(b, { x: b.x + dx * Math.max(0, far), y: b.y + dy * Math.max(0, far) }); far = (W - c.x) / dx; add(c, { x: c.x + dx * Math.max(0, far), y: c.y + dy * Math.max(0, far) }); }
+            add(b, c);
+          } else if (d.type === 'long' || d.type === 'short') {
+            var x1 = Math.max(b.x, c.x, a.x + 40), entry = a.y;
+            boxes.push([a.x, Math.min(entry, b.y), x1, Math.max(entry, b.y)]);
+            boxes.push([a.x, Math.min(entry, c.y), x1, Math.max(entry, c.y)]);
+            fills.push([a.x, Math.min(entry, b.y), x1, Math.max(entry, b.y), 0.22, 'win']);
+            fills.push([a.x, Math.min(entry, c.y), x1, Math.max(entry, c.y), 0.22, 'loss']);
+            add({ x: a.x, y: entry }, { x: x1, y: entry });
+            var risk = Math.abs(d.a.p - d.c.p), rew = Math.abs(d.b.p - d.a.p);
+            labels.push([a.x + 4, b.y + (b.y < entry ? 12 : -4), '目標 ' + fmtPrice(d.b.p) + '（' + pctStr(d.a.p, d.b.p) + '）', 'left']);
+            labels.push([a.x + 4, c.y + (c.y < entry ? 12 : -4), '停損 ' + fmtPrice(d.c.p) + '（' + pctStr(d.a.p, d.c.p) + '）', 'left']);
+            labels.push([a.x + 4, entry - 4, (d.type === 'long' ? '做多 ' : '做空 ') + fmtPrice(d.a.p) + (risk ? '　報酬風險比 ' + (rew / risk).toFixed(2) : ''), 'left']);
+          }
+        }
+    }
+    return { sg: sg, boxes: boxes, fills: fills, labels: labels, dashed: dashed, a: a, b: b };
+  }
+  function pctStr(from, to) { var x = from ? (to - from) / from * 100 : 0; return (x >= 0 ? '+' : '') + x.toFixed(2) + '%'; }
   function drawOne(ctx, d, W, H, temp) {
-    var g = geom(d, W);
-    ctx.strokeStyle = temp ? 'rgba(255,255,255,0.6)' : '#e8e8e8';
-    ctx.fillStyle = '#e8e8e8';
+    var g = shapes(d, W, H);
+    if (!g) return;
+    var color = d.color || Store.data.settings.drawColor || '#e8e8e8', cc = col();
+    ctx.strokeStyle = temp ? hexA(color, 0.6) : color;
+    ctx.fillStyle = color;
     ctx.lineWidth = 1.5;
     ctx.setLineDash(temp ? [4, 3] : []);
     ctx.font = '10px -apple-system, sans-serif'; ctx.textBaseline = 'alphabetic';
-    if (d.type === 'hline') {
-      if (g.ya === null) return;
-      ctx.beginPath(); ctx.moveTo(0, g.ya); ctx.lineTo(W, g.ya); ctx.stroke();
-      ctx.textAlign = 'left'; ctx.fillText(fmtPrice(d.a.p), 4, g.ya - 3);
-    } else if (g.xa !== null && g.ya !== null && g.xb !== null && g.yb !== null) {
-      if (d.type === 'trend') {
-        ctx.beginPath(); ctx.moveTo(g.xa, g.ya); ctx.lineTo(g.xb, g.yb); ctx.stroke();
-      } else if (d.type === 'ray') {
-        var dx = g.xb - g.xa, dy = g.yb - g.ya;
-        var k = dx === 0 ? 1 : Math.max(1, (W - g.xa) / dx);
-        if (dx < 0) k = Math.max(1, (0 - g.xa) / dx);
-        ctx.beginPath(); ctx.moveTo(g.xa, g.ya); ctx.lineTo(g.xa + dx * k * 1.02, g.ya + dy * k * 1.02); ctx.stroke();
-      } else if (d.type === 'rect') {
-        ctx.fillStyle = 'rgba(255,255,255,0.08)';
-        ctx.fillRect(Math.min(g.xa, g.xb), Math.min(g.ya, g.yb), Math.abs(g.xb - g.xa), Math.abs(g.yb - g.ya));
-        ctx.strokeRect(Math.min(g.xa, g.xb), Math.min(g.ya, g.yb), Math.abs(g.xb - g.xa), Math.abs(g.yb - g.ya));
-      } else if (d.type === 'fib') {
-        var x0 = Math.min(g.xa, g.xb);
-        ctx.textAlign = 'left';
-        FIB.forEach(function (r) {
-          var p = d.b.p + (d.a.p - d.b.p) * r;
-          var y = priceToY(p);
-          if (y === null) return;
-          ctx.globalAlpha = r === 0 || r === 1 ? 1 : 0.75;
-          ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(W, y); ctx.stroke();
-          ctx.fillText((r * 100).toFixed(1) + '%  ' + fmtPrice(p), x0 + 3, y - 3);
-        });
-        ctx.globalAlpha = 1;
-        ctx.setLineDash([2, 3]);
-        ctx.beginPath(); ctx.moveTo(g.xa, g.ya); ctx.lineTo(g.xb, g.yb); ctx.stroke();
+    g.fills.forEach(function (f) {
+      if (f[0] === 'poly') {
+        var q = f[1]; ctx.fillStyle = hexA(color, f[2]);
+        ctx.beginPath(); ctx.moveTo(q[0], q[1]); for (var i = 2; i < q.length; i += 2) ctx.lineTo(q[i], q[i + 1]); ctx.closePath(); ctx.fill();
+        return;
       }
+      ctx.fillStyle = f[5] === 'win' ? 'rgba(' + cc.buyRGB + ',' + f[4] + ')' : f[5] === 'loss' ? 'rgba(' + cc.sellRGB + ',' + f[4] + ')' : hexA(color, f[4]);
+      ctx.fillRect(f[0], f[1], f[2] - f[0], f[3] - f[1]);
+    });
+    ctx.beginPath();
+    g.sg.forEach(function (q) { ctx.moveTo(q[0], q[1]); ctx.lineTo(q[2], q[3]); });
+    ctx.stroke();
+    if (g.dashed.length) {
+      ctx.setLineDash([3, 3]); ctx.beginPath();
+      g.dashed.forEach(function (q) { ctx.moveTo(q[0], q[1]); ctx.lineTo(q[2], q[3]); });
+      ctx.stroke(); ctx.setLineDash(temp ? [4, 3] : []);
+    }
+    if (d.type === 'arrow' && okP(g.a) && okP(g.b)) {
+      var ang = Math.atan2(g.b.y - g.a.y, g.b.x - g.a.x), L = 11;
+      ctx.beginPath(); ctx.moveTo(g.b.x, g.b.y);
+      ctx.lineTo(g.b.x - L * Math.cos(ang - 0.45), g.b.y - L * Math.sin(ang - 0.45));
+      ctx.lineTo(g.b.x - L * Math.cos(ang + 0.45), g.b.y - L * Math.sin(ang + 0.45));
+      ctx.closePath(); ctx.fillStyle = ctx.strokeStyle; ctx.fill();
+    }
+    ctx.fillStyle = color;
+    g.labels.forEach(function (lb) { ctx.textAlign = lb[3]; ctx.fillText(lb[2], lb[0], lb[1]); });
+    if (d.type === 'measure' && okP(g.a) && okP(g.b)) {
+      var ia = timeToLogical(d.a.t), ib = timeToLogical(d.b.t);
+      var bars = ia === null || ib === null ? 0 : Math.round(Math.abs(ib - ia));
+      var txt = pctStr(d.a.p, d.b.p) + '　' + fmtPrice(d.b.p - d.a.p) + '　' + bars + ' 根';
+      ctx.font = '12px -apple-system, sans-serif';
+      var tw = ctx.measureText(txt).width, mx = (g.a.x + g.b.x) / 2, my = Math.min(g.a.y, g.b.y) - 8;
+      ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(mx - tw / 2 - 5, my - 14, tw + 10, 18);
+      ctx.fillStyle = d.b.p >= d.a.p ? cc.buyTxt : cc.sellTxt; ctx.textAlign = 'center'; ctx.fillText(txt, mx, my);
+    }
+    if (d.type === 'text' && okP(g.a)) {
+      ctx.font = '13px -apple-system, "PingFang TC", sans-serif'; ctx.textAlign = 'left';
+      var t2 = String(d.text || ''), w2 = ctx.measureText(t2).width;
+      ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(g.a.x - 3, g.a.y - 15, w2 + 8, 19);
+      ctx.fillStyle = color; ctx.fillText(t2, g.a.x + 1, g.a.y);
     }
     ctx.setLineDash([]);
   }
@@ -698,9 +968,15 @@
     drawingsList().forEach(function (d) { drawOne(ctx, d, W, H, false); });
     var t = state.tool;
     if (t.a && t.mode) {
-      var x = timeToX(t.a.t), y = priceToY(t.a.p);
-      if (x !== null && y !== null) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); }
-      if (t.hover) drawOne(ctx, { type: t.mode, a: t.a, b: t.hover }, W, H, true);
+      [t.a, t.b].forEach(function (q) {
+        if (!q) return;
+        var x = timeToX(q.t), y = priceToY(q.p);
+        if (x !== null && y !== null) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); }
+      });
+      if (t.hover) {
+        var tmp = t.b ? { type: t.mode, a: t.a, b: t.b, c: t.hover } : { type: THREE_PT.indexOf(t.mode) >= 0 ? 'trend' : t.mode, a: t.a, b: t.hover };
+        drawOne(ctx, tmp, W, H, true);
+      }
     }
   }
   function distSeg(px, py, x1, y1, x2, y2) {
@@ -710,20 +986,13 @@
     return Math.sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
   }
   function hitDrawing(px, py) {
-    var W = state.el ? state.el.clientWidth : 1000;
+    var W = state.el ? state.el.clientWidth : 1000, H = state.el ? state.el.clientHeight : 600;
     var best = null, bd = 16;
     drawingsList().forEach(function (d) {
-      var g = geom(d, W), dist = Infinity;
-      if (d.type === 'hline') { if (g.ya !== null) dist = Math.abs(py - g.ya); }
-      else if (g.xa === null || g.xb === null || g.ya === null || g.yb === null) return;
-      else if (d.type === 'trend') dist = distSeg(px, py, g.xa, g.ya, g.xb, g.yb);
-      else if (d.type === 'ray') dist = distSeg(px, py, g.xa, g.ya, g.xa + (g.xb - g.xa) * 50, g.ya + (g.yb - g.ya) * 50);
-      else if (d.type === 'rect') {
-        var l = Math.min(g.xa, g.xb), r = Math.max(g.xa, g.xb), t = Math.min(g.ya, g.yb), b = Math.max(g.ya, g.yb);
-        dist = Math.min(distSeg(px, py, l, t, r, t), distSeg(px, py, l, b, r, b), distSeg(px, py, l, t, l, b), distSeg(px, py, r, t, r, b));
-      } else if (d.type === 'fib') {
-        FIB.forEach(function (rr) { var y = priceToY(d.b.p + (d.a.p - d.b.p) * rr); if (y !== null && px >= Math.min(g.xa, g.xb) - 10) dist = Math.min(dist, Math.abs(py - y)); });
-      }
+      var g = shapes(d, W, H), dist = Infinity;
+      if (!g) return;
+      g.sg.forEach(function (q) { dist = Math.min(dist, distSeg(px, py, q[0], q[1], q[2], q[3])); });
+      g.boxes.forEach(function (bx) { if (px >= bx[0] && px <= bx[2] && py >= bx[1] && py <= bx[3]) dist = Math.min(dist, 6); });
       if (dist < bd) { bd = dist; best = d; }
     });
     return best;
@@ -740,8 +1009,13 @@
     var P = { t: Math.round(time), p: +price.toPrecision(10) };
     var pk = pairKey();
     if (t.mode === 'replay-pick') {
-      var L = state.chart.timeScale().coordinateToLogical(px);
-      var idx = Math.max(5, Math.min(state.full.length - 2, Math.round(L)));
+      var L = Math.round(state.chart.timeScale().coordinateToLogical(px));
+      var idx = L;
+      if (!timeBased()) {
+        var bar = state.view[Math.max(0, Math.min(state.view.length - 1, L))];
+        idx = bar ? state.full.findIndex(function (c) { return c.time >= (bar.srcTime || bar.time); }) : L;
+      }
+      idx = Math.max(5, Math.min(state.full.length - 2, idx));
       startReplayAt(idx);
       setTool(null);
       return;
@@ -761,15 +1035,29 @@
       } else if (window.App) App.toast('沒點到線，再點靠近一點');
       return;
     }
-    if (t.mode === 'hline') { saveDrawing({ type: 'hline', a: P }); return; }
+    if (t.mode === 'text') {
+      var mode = t.mode;
+      var ask = window.App && App.ask ? App.ask('要寫什麼字？', '') : Promise.resolve(window.prompt('要寫什麼字？', ''));
+      ask.then(function (txt) {
+        txt = String(txt || '').trim().slice(0, 80);
+        if (txt && state.tool.mode === mode) saveDrawing({ type: 'text', a: P, text: txt });
+      });
+      return;
+    }
+    if (ONE_PT.indexOf(t.mode) >= 0) { saveDrawing({ type: t.mode, a: P }); return; }
     if (!t.a) { t.a = P; t.hover = null; requestLayers(); emit(); return; }
-    saveDrawing({ type: t.mode, a: t.a, b: P });
-    t.a = null; t.hover = null;
+    if (THREE_PT.indexOf(t.mode) >= 0 && !t.b) { t.b = P; t.hover = null; requestLayers(); emit(); return; }
+    var dr = { type: t.mode, a: t.a, b: t.b || P };
+    if (t.b) dr.c = P;
+    saveDrawing(dr);
+    t.a = null; t.b = null; t.hover = null;
     emit();
   }
   function saveDrawing(d) {
     var pk = pairKey();
     d.id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    var dc = Store.data.settings.drawColor;
+    if (dc && dc !== '#e8e8e8') d.color = dc;
     if (!Store.data.drawings[pk]) Store.data.drawings[pk] = [];
     Store.data.drawings[pk].push(d);
     if (Store.data.drawings[pk].length > 300) Store.data.drawings[pk].shift();
@@ -777,7 +1065,7 @@
     requestLayers();
   }
   function setTool(mode) {
-    state.tool.mode = mode; state.tool.a = null; state.tool.hover = null;
+    state.tool.mode = mode; state.tool.a = null; state.tool.b = null; state.tool.hover = null;
     requestLayers();
     emit();
   }
@@ -826,6 +1114,145 @@
     if (was) emit();
   }
 
+  /* ---------- 主要的 K 線（或線圖）---------- */
+  function addMainSeries(chart, type, c, pf) {
+    var base = { priceFormat: pf, priceLineColor: '#888888' };
+    if (type === 'bar') return chart.addSeries(LWC.BarSeries, Object.assign(base, { upColor: c.upBorder, downColor: c.downBorder, thinBars: false }), 0);
+    if (type === 'line') return chart.addSeries(LWC.LineSeries, Object.assign(base, { color: '#e8e8e8', lineWidth: 2 }), 0);
+    if (type === 'area') return chart.addSeries(LWC.AreaSeries, Object.assign(base, { lineColor: '#e8e8e8', topColor: 'rgba(232,232,232,0.28)', bottomColor: 'rgba(232,232,232,0.02)', lineWidth: 2 }), 0);
+    if (type === 'baseline') {
+      var v = state.view, avg = 0;
+      v.forEach(function (x) { avg += x.close; });
+      avg = v.length ? avg / v.length : 0;
+      return chart.addSeries(LWC.BaselineSeries, Object.assign(base, {
+        baseValue: { type: 'price', price: avg },
+        topLineColor: 'rgba(' + c.buyRGB + ',1)', topFillColor1: 'rgba(' + c.buyRGB + ',0.28)', topFillColor2: 'rgba(' + c.buyRGB + ',0.05)',
+        bottomLineColor: 'rgba(' + c.sellRGB + ',1)', bottomFillColor1: 'rgba(' + c.sellRGB + ',0.05)', bottomFillColor2: 'rgba(' + c.sellRGB + ',0.28)'
+      }), 0);
+    }
+    var opts = {
+      upColor: c.up, downColor: c.down,
+      borderUpColor: c.upBorder, borderDownColor: c.downBorder,
+      wickUpColor: c.upWick, wickDownColor: c.downWick
+    };
+    if (type === 'hollow') { opts.upColor = 'rgba(0,0,0,0)'; opts.downColor = c.bodyDown; opts.borderDownColor = c.bodyDown; }
+    return chart.addSeries(LWC.CandlestickSeries, Object.assign(base, opts), 0);
+  }
+  function mainData(times) {
+    var t = state.opts.chartType, v = state.view;
+    if (t === 'line' || t === 'area' || t === 'baseline') return v.map(function (x, i) { return { time: times[i], value: x.close }; });
+    return v.map(function (x, i) { return { time: times[i], open: x.open, high: x.high, low: x.low, close: x.close }; });
+  }
+  function applyScale() {
+    if (!state.chart) return;
+    var o = state.opts, mode = o.scaleMode;
+    if (o.compare.length && Object.keys(state.cmp).some(function (k) { return state.cmp[k].rows && state.cmp[k].rows.length; }) && mode !== 'indexed') mode = 'percent';
+    state.scaleUsed = mode;
+    state.chart.priceScale('right').applyOptions({ mode: SCALE_MODE[mode], invertScale: !!o.invertScale });
+  }
+  function refreshCompare(times) {
+    if (!state.series.cmp) return;
+    times = times || state.view.map(function (x) { return x.time + TZ_SHIFT; });
+    var tset = {};
+    state.view.forEach(function (x, i) { tset[x.time] = times[i]; });
+    Object.keys(state.series.cmp).forEach(function (key) {
+      var rows = state.cmp[key] ? state.cmp[key].rows : [];
+      var out = [];
+      rows.forEach(function (r) { if (tset[r.time] !== undefined) out.push({ time: tset[r.time], value: r.close }); });
+      state.series.cmp[key].setData(out);
+    });
+  }
+
+  /* ---------- 指標庫的指標 ---------- */
+  function studyList() {
+    return (state.opts.studies || []).filter(function (st) { return !st.hidden && window.Studies && Studies.DEFS[st.type]; });
+  }
+  function runStudies() {
+    if (!window.Studies) return null;
+    var list = studyList();
+    if (!list.length) { state.studyRes = null; return null; }
+    try { state.studyRes = Studies.runAll(state.view, list, { tfSec: tfSec() }); }
+    catch (e) { state.studyRes = null; state.studyErr = '指標計算失敗：' + (e.message || e); }
+    return state.studyRes;
+  }
+  function buildStudies(chart, pane, pf) {
+    state.stSeries = {};
+    state.studyErr = '';
+    var res = runStudies();
+    if (!res) return pane;
+    var paneOf = {}, ci = 0, errs = [];
+    studyList().forEach(function (st) {
+      var r = res[st.id];
+      if (!r) return;
+      if (r.error) { errs.push(Studies.label(st) + '：' + r.error); return; }
+      if (r.note) errs.push(Studies.label(st) + '：' + r.note);
+      var pi = 0;
+      if (!r.overlay) {
+        var key = r.pane || st.id;
+        if (paneOf[key] === undefined) { if (pane > 9) { errs.push(Studies.label(st) + '：下方窗格太多了'); return; } paneOf[key] = pane++; }
+        pi = paneOf[key];
+      }
+      var sp = r.overlay ? pf : null;
+      if (!sp) {
+        var mx = 0;
+        r.outputs.forEach(function (a) { for (var i = a.length - 1; i >= 0 && i > a.length - 50; i--) if (isFinite(a[i])) mx = Math.max(mx, Math.abs(a[i])); });
+        var pr = mx >= 1000 ? 0 : mx >= 10 ? 2 : mx >= 0.1 ? 3 : 6;
+        sp = { type: 'price', precision: pr, minMove: (1 / Math.pow(10, pr)) };
+      }
+      var list = [];
+      r.plots.forEach(function (pl, k) {
+        var color = k === 0 && st.color ? st.color : STUDY_COLORS[(ci + k) % STUDY_COLORS.length];
+        var common = { priceFormat: sp, priceLineVisible: false, lastValueVisible: !r.overlay && k === 0, crosshairMarkerVisible: false, title: '' };
+        var se;
+        if (pl.type === 'hist') se = chart.addSeries(LWC.HistogramSeries, Object.assign(common, { color: color }), pi);
+        else if (pl.type === 'dots') se = chart.addSeries(LWC.LineSeries, Object.assign(common, { color: color, lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 1.5 }), pi);
+        else se = chart.addSeries(LWC.LineSeries, Object.assign(common, { color: color, lineWidth: 1, lineType: pl.type === 'step' ? 1 : 0 }), pi);
+        se._color = color;
+        list.push(se);
+      });
+      if (list[0]) (r.levels || []).forEach(function (lv) {
+        list[0].createPriceLine({ price: lv, color: '#555555', lineStyle: 2, lineWidth: 1, axisLabelVisible: false });
+      });
+      state.stSeries[st.id] = list;
+      ci += Math.max(1, r.plots.length);
+    });
+    if (errs.length) state.studyErr = errs.join('；');
+    return pane;
+  }
+  function studyTime(times, j) {
+    var n = times.length;
+    if (j < n) return times[j];
+    return times[n - 1] + (j - n + 1) * (timeBased() ? tfSec() : 1);
+  }
+  function refreshStudies(times) {
+    if (!Object.keys(state.stSeries).length) return;
+    var res = runStudies();
+    if (!res) return;
+    var c = col(), n = times.length;
+    Object.keys(state.stSeries).forEach(function (id) {
+      var r = res[id], list = state.stSeries[id];
+      if (!r || r.error) return;
+      list.forEach(function (se, k) {
+        var a = r.outputs[k], pl = r.plots[k];
+        if (!a || !pl) { se.setData([]); return; }
+        var sh = pl.shift || 0, out = [], started = false;
+        for (var i = 0; i < a.length; i++) {
+          var j = i + sh;
+          if (j < 0 || j >= n + Math.max(0, sh)) continue;
+          var v = a[i], t = studyTime(times, j);
+          if (v === null || v === undefined || !isFinite(v)) {
+            if (!pl.sparse && started && j < n) out.push({ time: t });
+            continue;
+          }
+          started = true;
+          if (pl.type === 'hist') out.push({ time: t, value: v, color: 'rgba(' + (v >= 0 ? c.buyRGB : c.sellRGB) + ',0.65)' });
+          else out.push({ time: t, value: v });
+        }
+        se.setData(out);
+      });
+    });
+  }
+
   /* ---------- 建圖 ---------- */
   function build() {
     destroyChart();
@@ -838,12 +1265,12 @@
         background: { type: 'solid', color: '#000000' },
         textColor: '#d0d0d0',
         fontSize: 11,
-        attributionLogo: true,
+        attributionLogo: false,
         panes: { separatorColor: '#333333', separatorHoverColor: '#555555', enableResize: true }
       },
       grid: { vertLines: { color: '#141414' }, horzLines: { color: '#141414' } },
       rightPriceScale: { borderColor: '#333333' },
-      timeScale: { borderColor: '#333333', timeVisible: o.tf !== '1d', secondsVisible: false, rightOffset: 6 },
+      timeScale: { borderColor: '#333333', timeVisible: o.tf !== '1d' && o.tf !== '1w', secondsVisible: !!Ex.TF[o.tf].seconds, rightOffset: 6 },
       crosshair: {
         mode: 0,
         vertLine: { color: '#777777', labelBackgroundColor: '#333333' },
@@ -855,16 +1282,20 @@
 
     var lastPrice = state.view.length ? state.view[state.view.length - 1].close : 0;
     var prec = precisionFor(lastPrice);
-    var pf = { type: 'price', precision: prec, minMove: Math.pow(10, -prec) };
+    var pf = { type: 'price', precision: prec, minMove: (1 / Math.pow(10, prec)) };
     var ind = o.indicators;
 
-    state.series.candle = chart.addSeries(LWC.CandlestickSeries, {
-      upColor: c.up, downColor: c.down,
-      borderUpColor: c.upBorder, borderDownColor: c.downBorder,
-      wickUpColor: c.upWick, wickDownColor: c.downWick,
-      priceFormat: pf, priceLineColor: '#888888'
-    }, 0);
+    state.series.candle = addMainSeries(chart, o.chartType, c, pf);
     state.series.candle.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: ind.volume ? 0.24 : 0.06 } });
+    applyScale();
+    // 疊加比較
+    state.series.cmp = {};
+    o.compare.forEach(function (key, i) {
+      if (!state.cmp[key] || !state.cmp[key].rows.length) return;
+      state.series.cmp[key] = chart.addSeries(LWC.LineSeries, {
+        color: CMP_COLORS[i % 3], lineWidth: 2, priceFormat: pf, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false, title: key.split('/')[0]
+      }, 0);
+    });
 
     if (ind.volume) {
       state.series.volume = chart.addSeries(LWC.HistogramSeries, {
@@ -914,6 +1345,7 @@
       state.series.liqShort = chart.addSeries(LWC.HistogramSeries, { priceLineVisible: false, lastValueVisible: false, priceFormat: small, color: 'rgba(' + c.buyRGB + ',0.8)' }, pane);
       pane++;
     }
+    pane = buildStudies(chart, pane, pf);
     var panes = chart.panes();
     if (panes.length > 1) {
       // 主圖至少佔一半以上，下方窗格各佔一份
@@ -933,6 +1365,11 @@
 
     chart.subscribeCrosshairMove(function (param) {
       legend(param);
+      // 多圖同步十字線：只有使用者自己滑動時才傳出去
+      if (param && param.sourceEvent && timeBased()) {
+        var rt = param.time !== undefined ? param.time - TZ_SHIFT : null;
+        state.crossFns.forEach(function (fn) { try { fn(rt); } catch (e) {} });
+      }
       if (state.tool.mode && state.tool.a && param && param.point && (param.paneIndex === undefined || param.paneIndex === 0)) {
         var tt = xToTime(param.point.x), pp = yToPrice(param.point.y);
         if (tt !== null && pp !== null) { state.tool.hover = { t: tt, p: pp }; state.layers.draw.request(); }
@@ -940,6 +1377,11 @@
     });
     chart.subscribeClick(onClick);
     chart.timeScale().subscribeVisibleLogicalRangeChange(function () { if (state.opts && state.opts.indicators.footprint) writeNoteSoon(); });
+    chart.timeScale().subscribeVisibleTimeRangeChange(function (r) {
+      if (!r || state.syncing > Date.now() || !timeBased() || !state.rangeFns.length) return;
+      var rr = { from: r.from - TZ_SHIFT, to: r.to - TZ_SHIFT };
+      state.rangeFns.forEach(function (fn) { try { fn(rr); } catch (e) {} });
+    });
     refreshData(true);
     refreshAlertLines();
   }
@@ -987,7 +1429,7 @@
     var v = state.view;
     var times = v.map(function (x) { return x.time + TZ_SHIFT; });
     var closes = v.map(function (x) { return x.close; });
-    state.series.candle.setData(v.map(function (x, i) { return { time: times[i], open: x.open, high: x.high, low: x.low, close: x.close }; }));
+    state.series.candle.setData(mainData(times));
     if (state.series.volume) {
       state.series.volume.setData(v.map(function (x, i) { return { time: times[i], value: x.volume, color: x.close >= x.open ? c.volUp : c.volDown }; }));
     }
@@ -1019,6 +1461,8 @@
       state.series.macdHist.setData(hist);
     }
     refreshFlowSeries(times);
+    refreshCompare(times);
+    refreshStudies(times);
     if (fit) {
       var n = v.length;
       if (n > 120) state.chart.timeScale().setVisibleLogicalRange({ from: n - 120, to: n + 5 });
@@ -1082,6 +1526,7 @@
       n++;
       var o = state.opts;
       if (state.replay.active) { requestLayers(); return; }
+      if (!state.lastParam) legend(null); // 收線倒數
       var tf = tfSec();
       var heavy = tf >= 14400 ? 3 : 1; // 4 小時、日線重算比較久，三秒一次
       if ((anyFlowInd(o) || o.indicators.oi || o.indicators.liq) && n % heavy === 0) {
@@ -1121,8 +1566,15 @@
     var prec = precisionFor(c.close);
     var o = state.opts;
     var chg = c.open ? (c.close - c.open) / c.open * 100 : 0;
-    var html = '<div>開 ' + fmt(c.open, prec) + '　高 ' + fmt(c.high, prec) + '　低 ' + fmt(c.low, prec) + '　收 ' + fmt(c.close, prec) +
-      '　<b>' + (chg >= 0 ? '+' : '') + chg.toFixed(2) + '%</b></div>';
+    var html = '';
+    if (o.showTitle) html += '<div class="lg-title">' + escapeHtml(o.base + '/' + o.quote) + '　' + escapeHtml(Ex.TF[o.tf].label || o.tf) + '　' + escapeHtml(o.exchange === 'combined' ? '合併' : Ex.NAMES[o.exchange]) + '</div>';
+    var cd = '';
+    if (!state.replay.active && timeBased() && state.raw.length && (!param || idx === v.length - 1)) {
+      var left = Math.floor(state.raw[state.raw.length - 1].time + tfSec() - Date.now() / 1000);
+      if (left >= 0 && left <= tfSec()) cd = '　<span class="cd">' + countdown(left) + '</span>';
+    }
+    html += '<div>開 ' + fmt(c.open, prec) + '　高 ' + fmt(c.high, prec) + '　低 ' + fmt(c.low, prec) + '　收 ' + fmt(c.close, prec) +
+      '　<b>' + (chg >= 0 ? '+' : '') + chg.toFixed(2) + '%</b>' + cd + '</div>';
     if (o.indicators.volume) {
       var vol = '量 ' + fmtVol(c.volume);
       if (c.parts) {
@@ -1157,7 +1609,32 @@
     if (o.indicators.bubbles) { var thr = bigThreshold(); flow2.push('大單≥' + (thr ? fmtAmt(thr) : '統計中')); }
     if (flowBits.length) html += '<div>' + flowBits.join('　') + '</div>';
     if (flow2.length) html += '<div>' + flow2.join('　') + '</div>';
+    Object.keys(state.cmp).forEach(function (key, i) {
+      var cm = state.cmp[key];
+      if (!cm.rows || !cm.rows.length || !state.series.cmp || !state.series.cmp[key]) return;
+      var r0 = null;
+      for (var k = cm.rows.length - 1; k >= 0; k--) if (cm.rows[k].time <= c.time) { r0 = cm.rows[k]; break; }
+      html += '<div><span style="color:' + CMP_COLORS[i % 3] + '">■</span> ' + escapeHtml(key) + ' ' + (r0 ? fmtPrice(r0.close) : '—') + '</div>';
+    });
+    if (state.studyRes) {
+      studyList().forEach(function (st) {
+        var r = state.studyRes[st.id], list = state.stSeries[st.id];
+        if (!r || r.error || !list) return;
+        var vals = r.plots.map(function (pl, k) {
+          var a = r.outputs[k], vi = idx - (pl.shift || 0);
+          var val = a && vi >= 0 && vi < a.length ? a[vi] : null;
+          var pr = isFinite(val) ? Math.min(8, precisionFor(Math.abs(val) || 1)) : 2;
+          return '<span style="color:' + (list[k] ? list[k]._color : '#ccc') + '">' + fmt(val, pr) + '</span>';
+        });
+        html += '<div class="lg-st">' + escapeHtml(Studies.label(st)) + ' ' + vals.join(' ') + '</div>';
+      });
+    }
     state.legendEl.innerHTML = html;
+  }
+  function countdown(sec) {
+    var d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60), ss = sec % 60;
+    var p2 = function (x) { return ('0' + x).slice(-2); };
+    return (d ? d + '天 ' : '') + (d || h ? p2(h) + ':' : '') + p2(m) + ':' + p2(ss);
   }
 
   function escapeHtml(s) {
@@ -1175,8 +1652,11 @@
 
   // 只換指標、顏色或訂單流設定時，不重新下載 K 線
   function restyle(opts) {
-    if (!state.opts || state.opts.base !== opts.base || state.opts.quote !== opts.quote ||
-        state.opts.exchange !== opts.exchange || state.opts.tf !== opts.tf) return show(opts);
+    var n2 = normalize(opts);
+    if (!state.opts || state.opts.base !== n2.base || state.opts.quote !== n2.quote ||
+        state.opts.exchange !== n2.exchange || state.opts.tf !== n2.tf ||
+        state.opts.compare.join() !== n2.compare.join() || (isMain && state.opts.chartType !== n2.chartType)) return show(opts);
+    opts = n2;
     var needOI = opts.indicators.oi && !state.opts.indicators.oi;
     state.opts = opts;
     state.vp = null; state.vpKey = '';
@@ -1188,12 +1668,69 @@
     return Promise.resolve();
   }
 
-  window.ChartView = {
+  /* ---------- 多圖同步 ---------- */
+  function setCrosshairTime(t) {
+    if (!state.chart || !state.series.candle || !timeBased()) return;
+    if (t === null || t === undefined) { state.chart.clearCrosshairPosition(); return; }
+    var arr = state.tArr, n = arr.length;
+    if (!n || t < arr[0]) { state.chart.clearCrosshairPosition(); return; }
+    var lo = 0, hi = n - 1;
+    while (lo < hi) { var mid = (lo + hi + 1) >> 1; if (arr[mid] <= t) lo = mid; else hi = mid - 1; }
+    var bar = state.view[lo];
+    try { state.chart.setCrosshairPosition(bar.close, bar.time + TZ_SHIFT, state.series.candle); } catch (e) {}
+  }
+  function setTimeRange(r) {
+    if (!state.chart || !timeBased() || !state.view.length) return;
+    state.syncing = Date.now() + 250;
+    try { state.chart.timeScale().setVisibleRange({ from: r.from + TZ_SHIFT, to: r.to + TZ_SHIFT }); } catch (e) {}
+  }
+
+  /* ---------- 匯出 ---------- */
+  function exportCSV() {
+    var v = state.view;
+    if (!v.length) return '';
+    var o = state.opts, pad = function (x) { return ('0' + x).slice(-2); };
+    var head = ['時間', '開', '高', '低', '收', '量'], cols = [];
+    if (state.calc && state.calc.ma) o.maPeriods.forEach(function (p, i) { head.push('MA' + p); cols.push(state.calc.ma[i]); });
+    if (state.calc && state.calc.rsi) { head.push('RSI14'); cols.push(state.calc.rsi); }
+    if (state.calc && state.calc.macd) { head.push('MACD', 'MACD訊號', 'MACD柱'); cols.push(state.calc.macd.macd, state.calc.macd.signal, state.calc.macd.hist); }
+    if (state.studyRes) studyList().forEach(function (st) {
+      var r = state.studyRes[st.id];
+      if (!r || r.error) return;
+      r.plots.forEach(function (pl, k) {
+        head.push(Studies.label(st) + (r.plots.length > 1 ? ' ' + pl.name : ''));
+        var a = r.outputs[k], sh = pl.shift || 0;
+        cols.push(v.map(function (_, j) { var vi = j - sh; return vi >= 0 && vi < a.length ? a[vi] : null; }));
+      });
+    });
+    var q = function (x) { x = String(x); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+    var lines = [head.map(q).join(',')];
+    v.forEach(function (c, j) {
+      var d = new Date(c.time * 1000);
+      var ts = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+      var row = [ts, c.open, c.high, c.low, c.close, c.volume];
+      cols.forEach(function (a) { var x = a ? a[j] : null; row.push(x === null || x === undefined || !isFinite(x) ? '' : +(+x).toPrecision(10)); });
+      lines.push(row.map(q).join(','));
+    });
+    return '﻿' + lines.join('\n');
+  }
+  function screenshot() { return state.chart ? state.chart.takeScreenshot() : null; }
+
+  return {
     mount: mount, show: show, restyle: restyle, hide: hide, _state: state, precisionFor: precisionFor,
     setTool: setTool, clearDrawings: clearDrawings, refreshAlertLines: refreshAlertLines,
     replay: { start: function () { setTool('replay-pick'); }, play: playReplay, pause: pauseReplay, step: stepReplay, speed: setReplaySpeed, stop: function () { stopReplay(false); } },
     onChange: function (fn) { state.listeners.push(fn); },
+    onCrosshair: function (fn) { state.crossFns = fn ? [fn] : []; },
+    onRange: function (fn) { state.rangeFns = fn ? [fn] : []; },
+    setCrosshairTime: setCrosshairTime, setTimeRange: setTimeRange,
+    exportCSV: exportCSV, screenshot: screenshot,
     requestLayers: requestLayers,
-    _t: { timeToX: timeToX, xToTime: xToTime, timeToLogical: timeToLogical, logicalToTime: logicalToTime, spacing: spacing, computeVP: computeVP, deltas: deltas, onClick: onClick, hitDrawing: hitDrawing }
+    _t: { timeToX: timeToX, xToTime: xToTime, timeToLogical: timeToLogical, logicalToTime: logicalToTime, spacing: spacing, computeVP: computeVP, deltas: deltas, onClick: onClick, hitDrawing: hitDrawing, shapes: shapes }
   };
+  } // makeChart
+
+  window.ChartView = makeChart(true);
+  window.ChartView.create = function () { return makeChart(false); };
+  window.ChartView._fn = { heikin: heikin, renko: renko, rangeBars: rangeBars, lineBreak: lineBreak, niceNum: niceNum, atrOf: atrOf };
 })();

@@ -10,7 +10,7 @@
   var DATA_KEY = 'cpwa:data';
   var KEYS_KEY = 'cpwa:exkeys';
   var SUPA_KEY = 'cpwa:supabase';
-  var SCHEMA_VERSION = 2;
+  var SCHEMA_VERSION = 3;
 
   function defaultData() {
     return {
@@ -43,10 +43,34 @@
           tapeMin: 0,         // 逐筆成交最小金額
           domStep: 0          // 盤口格距倍數，0 = 自動
         },
-        alertSound: true
+        alertSound: true,
+        // 3.0 新增
+        activeList: 'main',       // 目前看的清單：main = 原本的「自選」，其他是 lists 裡的 id
+        mainListName: '自選',
+        watchSort: 'manual',      // manual 自訂 / chgDesc 漲幅 / chgAsc 跌幅 / name 名稱
+        chartType: 'candle',      // candle hollow bar line area baseline heikin renko range linebreak
+        scaleMode: 'normal',      // normal 一般 / log 對數 / percent 百分比 / indexed 以 100 為基準
+        invertScale: false,
+        renkoBox: 0,              // 磚形圖每塊大小，0 = 自動（ATR）
+        rangePct: 0,              // 範圍 K 每根的價格範圍（%），0 = 自動
+        compare: [],              // 疊加比較的幣，例如 ['ETH/USDT']
+        studies: [],              // 指標庫裡加入的指標
+        layout: {                 // 多圖版面
+          count: 1, active: 0,
+          sync: { symbol: false, tf: false, crosshair: true, time: false },
+          charts: [
+            { symbol: 'ETH/USDT', tf: '1h', exchange: 'combined', type: 'candle' },
+            { symbol: 'BTC/USDT', tf: '4h', exchange: 'combined', type: 'candle' },
+            { symbol: 'SOL/USDT', tf: '1h', exchange: 'combined', type: 'candle' }
+          ]
+        },
+        drawColor: '#e8e8e8',
+        hideDrawings: false,
+        screener: { ex: 'binance', quote: 'USDT', minVol: 1000000, chgMin: '', chgMax: '', minRange: '', priceMin: '', priceMax: '', excludeLev: true, sort: 'quoteVol', dir: -1, tf: '1h', rsiMin: '', rsiMax: '', maPos: '', maLen: 50 }
       },
       alerts: [],     // 價格、大單、爆倉警報
-      drawings: {}    // 畫線，依交易對分開存：{ 'BTC/USDT': [...] }
+      drawings: {},   // 畫線，依交易對分開存：{ 'BTC/USDT': [...] }
+      lists: []       // 3.0：其他自選清單 [{id, name, items:[{base, quote}]}]
     };
   }
 
@@ -68,6 +92,12 @@
       d.schemaVersion = 2;
       if (!Array.isArray(d.alerts)) d.alerts = [];
       if (!d.drawings || typeof d.drawings !== 'object') d.drawings = {};
+      return d;
+    },
+    // 2 -> 3：加入多份清單、多圖版面、指標庫（原本的清單、設定、警報、畫線原封不動）
+    2: function (d) {
+      d.schemaVersion = 3;
+      if (!Array.isArray(d.lists)) d.lists = [];
       return d;
     }
   };
@@ -98,8 +128,81 @@
     if (typeof d.settings.alertSound !== 'boolean') d.settings.alertSound = true;
     d.alerts = sanitizeAlerts(d.alerts);
     d.drawings = sanitizeDrawings(d.drawings);
+    d.lists = sanitizeLists(d.lists);
+    var st = d.settings;
+    st.layout = fillLayout(st.layout, def.settings.layout);
+    st.screener = Object.assign({}, def.settings.screener, st.screener && typeof st.screener === 'object' ? st.screener : {});
+    st.studies = sanitizeStudies(st.studies);
+    st.compare = Array.isArray(st.compare) ? st.compare.filter(function (k) { return typeof k === 'string' && /^[A-Z0-9]{1,15}\/[A-Z0-9]{2,8}$/.test(k); }).slice(0, 3) : [];
+    if (CHART_TYPES.indexOf(st.chartType) < 0) st.chartType = 'candle';
+    if (SCALES.indexOf(st.scaleMode) < 0) st.scaleMode = 'normal';
+    if (st.activeList !== 'main' && !d.lists.some(function (l) { return l.id === st.activeList; })) st.activeList = 'main';
+    if (typeof st.mainListName !== 'string' || !st.mainListName.trim()) st.mainListName = '自選';
+    st.mainListName = st.mainListName.slice(0, 20);
+    if (!/^#[0-9a-f]{6}$/i.test(st.drawColor)) st.drawColor = '#e8e8e8';
     if (typeof d.updatedAt !== 'number') d.updatedAt = 0;
     return d;
+  }
+  var CHART_TYPES = ['candle', 'hollow', 'bar', 'line', 'area', 'baseline', 'heikin', 'renko', 'range', 'linebreak'];
+  var SCALES = ['normal', 'log', 'percent', 'indexed'];
+  var TFS = ['1s', '5s', '15s', '30s', '1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '12h', '1d', '1w'];
+  function fillLayout(l, def) {
+    l = l && typeof l === 'object' ? l : {};
+    var out = { count: [1, 2, 3, 4].indexOf(l.count) >= 0 ? l.count : 1, active: Math.max(0, Math.min(3, parseInt(l.active, 10) || 0)),
+      sync: Object.assign({}, def.sync, l.sync && typeof l.sync === 'object' ? l.sync : {}), charts: [] };
+    for (var i = 0; i < 3; i++) {
+      var c = Array.isArray(l.charts) && l.charts[i] && typeof l.charts[i] === 'object' ? l.charts[i] : {};
+      var dc = def.charts[i];
+      out.charts.push({
+        symbol: typeof c.symbol === 'string' && /^[A-Z0-9]{1,15}\/[A-Z0-9]{2,8}$/.test(c.symbol) ? c.symbol : dc.symbol,
+        tf: TFS.indexOf(c.tf) >= 0 ? c.tf : dc.tf,
+        exchange: ['combined', 'binance', 'okx', 'bybit'].indexOf(c.exchange) >= 0 ? c.exchange : dc.exchange,
+        type: CHART_TYPES.indexOf(c.type) >= 0 ? c.type : dc.type
+      });
+    }
+    if (out.active >= out.count) out.active = 0;
+    return out;
+  }
+  function sanitizeStudies(list) {
+    if (!Array.isArray(list)) return [];
+    var seen = {}, out = [];
+    list.forEach(function (st) {
+      if (!st || typeof st !== 'object' || typeof st.id !== 'string' || seen[st.id] || typeof st.type !== 'string') return;
+      if (!/^[a-z0-9]{1,20}$/.test(st.type) || !/^[A-Za-z0-9_-]{1,24}$/.test(st.id)) return;
+      var o = { id: st.id, type: st.type, params: {} };
+      if (st.params && typeof st.params === 'object') Object.keys(st.params).slice(0, 12).forEach(function (k) { if (/^[a-z0-9]{1,12}$/i.test(k) && isFinite(+st.params[k])) o.params[k] = +st.params[k]; });
+      if (typeof st.src === 'string' && /^(close|open|high|low|hl2|hlc3|ohlc4|volume|st:[A-Za-z0-9_-]{1,24}:\d)$/.test(st.src)) o.src = st.src;
+      if (typeof st.expr === 'string') o.expr = st.expr.slice(0, 3000);
+      if (typeof st.name === 'string') o.name = st.name.slice(0, 30);
+      if (typeof st.overlay === 'boolean') o.overlay = st.overlay;
+      if (typeof st.color === 'string' && /^#[0-9a-f]{6}$/i.test(st.color)) o.color = st.color;
+      if (st.hidden === true) o.hidden = true;
+      seen[st.id] = true;
+      out.push(o);
+    });
+    // 來源指向不存在（或後面）的指標時改回收盤價
+    var ids = {};
+    out.forEach(function (o) { if (o.src && /^st:/.test(o.src) && !ids[o.src.split(':')[1]]) o.src = 'close'; ids[o.id] = true; });
+    return out.slice(0, 20);
+  }
+  function sanitizeLists(lists) {
+    if (!Array.isArray(lists)) return [];
+    var seen = { main: true }, out = [];
+    lists.forEach(function (l) {
+      if (!l || typeof l !== 'object' || typeof l.id !== 'string' || !/^[A-Za-z0-9_-]{1,24}$/.test(l.id) || seen[l.id]) return;
+      seen[l.id] = true;
+      out.push({ id: l.id, name: String(l.name || '清單').slice(0, 20) || '清單', items: sanitizeWatchlist(Array.isArray(l.items) ? l.items : []).slice(0, 200) });
+    });
+    return out.slice(0, 20);
+  }
+  function mergeLists(a, b) {
+    var out = a.map(function (l) { return { id: l.id, name: l.name, items: l.items.slice() }; });
+    b.forEach(function (l) {
+      var mine = out.find(function (x) { return x.id === l.id; });
+      if (mine) mine.items = sanitizeWatchlist(mine.items.concat(l.items));
+      else out.push({ id: l.id, name: l.name, items: l.items.slice() });
+    });
+    return sanitizeLists(out);
   }
 
   function sanitizeAlerts(list) {
@@ -113,15 +216,24 @@
       return true;
     }).slice(0, 200);
   }
-  var DRAW_TYPES = ['hline', 'trend', 'ray', 'rect', 'fib'];
+  var DRAW_TYPES = ['hline', 'trend', 'ray', 'rect', 'fib',
+    // 3.0 新增
+    'vline', 'hray', 'xline', 'arrow', 'channel', 'fibext', 'pitchfork', 'measure', 'long', 'short', 'text'];
+  var ONE_PT = ['hline', 'vline', 'hray', 'text'], THREE_PT = ['channel', 'fibext', 'pitchfork', 'long', 'short'];
   function sanitizeDrawings(obj) {
     var out = {};
     if (!obj || typeof obj !== 'object') return out;
     Object.keys(obj).forEach(function (k) {
       if (!Array.isArray(obj[k])) return;
       var arr = obj[k].filter(function (d) {
-        return d && d.id && DRAW_TYPES.indexOf(d.type) >= 0 && d.a && isFinite(d.a.t) && isFinite(d.a.p) &&
-          (d.type === 'hline' || (d.b && isFinite(d.b.t) && isFinite(d.b.p)));
+        var pt = function (q) { return q && isFinite(q.t) && isFinite(q.p); };
+        if (!d || !d.id || DRAW_TYPES.indexOf(d.type) < 0 || !pt(d.a)) return false;
+        if (ONE_PT.indexOf(d.type) < 0 && !pt(d.b)) return false;
+        if (THREE_PT.indexOf(d.type) >= 0 && !pt(d.c)) return false;
+        if (d.type === 'text' && (typeof d.text !== 'string' || !d.text.trim())) return false;
+        if (d.text !== undefined) d.text = String(d.text).slice(0, 80);
+        if (d.color !== undefined && !/^#[0-9a-f]{6}$/i.test(d.color)) delete d.color;
+        return true;
       }).slice(0, 300);
       if (arr.length) out[k] = arr;
     });
@@ -199,7 +311,8 @@
       watchlist: JSON.parse(JSON.stringify(data.watchlist)),
       settings: JSON.parse(JSON.stringify(data.settings)),
       alerts: JSON.parse(JSON.stringify(data.alerts)),
-      drawings: JSON.parse(JSON.stringify(data.drawings))
+      drawings: JSON.parse(JSON.stringify(data.drawings)),
+      lists: JSON.parse(JSON.stringify(data.lists))
       // 注意：交易所金鑰與 Supabase 設定刻意不放進備份
     };
   }
@@ -214,7 +327,8 @@
       watchlist: obj.watchlist,
       settings: obj.settings || {},
       alerts: obj.alerts || [],
-      drawings: obj.drawings || {}
+      drawings: obj.drawings || {},
+      lists: obj.lists || []
     });
     // 匯入前，先把現在的資料另存一份，萬一要找回
     safeSet(DATA_KEY + ':before-import', JSON.stringify(data));
@@ -223,7 +337,9 @@
       data.settings = incoming.settings;
       data.alerts = incoming.alerts;
       data.drawings = incoming.drawings;
+      if (Array.isArray(obj.lists)) data.lists = incoming.lists;
     } else {
+      data.lists = mergeLists(data.lists, incoming.lists);
       data.watchlist = sanitizeWatchlist(data.watchlist.concat(incoming.watchlist));
       data.alerts = sanitizeAlerts(mergeById(data.alerts, incoming.alerts));
       data.drawings = sanitizeDrawings(mergeDrawings(data.drawings, incoming.drawings));
@@ -255,6 +371,15 @@
     return cur;
   }
 
+  // 舊版 App 上傳的設定沒有 3.0 的欄位（版面、指標庫…）：保留本機的，不要被預設值蓋掉
+  var NEW_SETTING_KEYS = ['activeList', 'mainListName', 'watchSort', 'chartType', 'scaleMode', 'invertScale', 'renkoBox', 'rangePct', 'compare', 'studies', 'layout', 'drawColor', 'hideDrawings', 'screener'];
+  function keepNewSettings(rs, remoteRaw) {
+    var raw = remoteRaw && remoteRaw.settings && typeof remoteRaw.settings === 'object' ? remoteRaw.settings : {};
+    NEW_SETTING_KEYS.forEach(function (k) { if (raw[k] === undefined && data.settings[k] !== undefined) rs[k] = data.settings[k]; });
+    if (rs.activeList !== 'main' && !data.lists.concat(Array.isArray(remoteRaw && remoteRaw.lists) ? remoteRaw.lists : []).some(function (l) { return l && l.id === rs.activeList; })) rs.activeList = 'main';
+    return rs;
+  }
+
   window.Store = {
     SCHEMA_VERSION: SCHEMA_VERSION,
     get data() { return data; },
@@ -264,6 +389,9 @@
     sanitizeWatchlist: sanitizeWatchlist,
     sanitizeAlerts: sanitizeAlerts,
     sanitizeDrawings: sanitizeDrawings,
+    sanitizeStudies: sanitizeStudies,
+    sanitizeLists: sanitizeLists,
+    CHART_TYPES: CHART_TYPES, SCALES: SCALES,
     exportBackup: exportBackup,
     importBackup: importBackup,
     getKeys: getKeys,
@@ -275,7 +403,8 @@
     // merge=false（之後的同步）：雲端比較新才採用雲端，採用前先把本機資料另存一份。
     applyRemote: function (remote, merge) {
       var r = migrate(JSON.parse(JSON.stringify(remote)));
-      var snap = function () { return JSON.stringify({ w: data.watchlist, s: data.settings, a: data.alerts, d: data.drawings }); };
+      var snap = function () { return JSON.stringify({ w: data.watchlist, s: data.settings, a: data.alerts, d: data.drawings, l: data.lists }); };
+      var remoteHasLists = remote && Array.isArray(remote.lists);
       var before = snap();
       var remoteNewer = (r.updatedAt || 0) > (data.updatedAt || 0);
       // 舊版 App 上傳的雲端資料沒有警報和畫線，這時保留本機的，不要清掉
@@ -284,12 +413,15 @@
         data.watchlist = sanitizeWatchlist(data.watchlist.concat(r.watchlist));
         data.alerts = sanitizeAlerts(mergeById(data.alerts, r.alerts));
         data.drawings = sanitizeDrawings(mergeDrawings(data.drawings, r.drawings));
-        if (remoteNewer) data.settings = r.settings;
+        data.lists = mergeLists(data.lists, r.lists);
+        if (remoteNewer) data.settings = keepNewSettings(r.settings, remote);
       } else if (remoteNewer) {
         safeSet(DATA_KEY + ':before-sync', JSON.stringify(data));
         data.watchlist = r.watchlist;
-        data.settings = r.settings;
+        data.settings = keepNewSettings(r.settings, remote);
         if (remoteHasExtra) { data.alerts = r.alerts; data.drawings = r.drawings; }
+        // 舊版 App 上傳的資料沒有其他清單：保留本機的
+        if (remoteHasLists) data.lists = r.lists;
       } else {
         return false;
       }
