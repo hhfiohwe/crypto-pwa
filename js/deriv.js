@@ -395,7 +395,23 @@
     });
   }
 
-  /* ---------- 選擇權（OKX 公開統計） ---------- */
+  /* ---------- 選擇權（OKX 公開統計） ----------
+   * 先用 OKX 的統計資料（rubik）；拿不到時，改用每一檔選擇權的公開未平倉量自己加總
+   *（public/open-interest?instType=OPTION），這樣到期日、履約價分佈和最大痛點還是看得到。 */
+  function optChain(ccy) {
+    return get(OKX + '/api/v5/public/open-interest?instType=OPTION&instFamily=' + ccy + '-USD', 300000).then(okxData).then(function (rows) {
+      var out = [];
+      rows.forEach(function (r) {
+        var p = String(r.instId || '').split('-'); // BTC-USD-261218-90000-C
+        if (p.length < 5) return;
+        var v = +r.oiCcy;
+        if (!isFinite(v) || v <= 0) return;
+        out.push({ exp: '20' + p[2], strike: +p[3], cp: p[4], oi: v });
+      });
+      if (!out.length) throw err('OKX 沒有 ' + ccy + ' 選擇權資料');
+      return out;
+    });
+  }
   function optRatio(ccy) {
     return get(OKX + '/api/v5/rubik/stat/option/open-interest-volume-ratio?ccy=' + ccy + '&period=8H', 300000).then(okxData).then(function (rows) {
       return rows.map(function (r) { return { t: Math.floor(+r[0] / 1000), oi: +r[1], vol: +r[2] }; }).sort(function (a, b) { return a.t - b.t; });
@@ -404,11 +420,40 @@
   function optExpiry(ccy) {
     return get(OKX + '/api/v5/rubik/stat/option/open-interest-volume-expiry?ccy=' + ccy + '&period=8H', 300000).then(okxData).then(function (rows) {
       return rows.map(function (r) { return { exp: r[1], call: +r[2], put: +r[3], callVol: +r[4], putVol: +r[5] }; });
+    }).catch(function (e1) {
+      return optChain(ccy).then(function (list) {
+        var m = {};
+        list.forEach(function (x) {
+          var o = m[x.exp] || (m[x.exp] = { exp: x.exp, call: 0, put: 0, callVol: NaN, putVol: NaN, fromChain: true });
+          if (x.cp === 'C') o.call += x.oi; else o.put += x.oi;
+        });
+        return Object.keys(m).sort().map(function (k) { return m[k]; });
+      }, function () { throw e1; });
     });
   }
   function optStrike(ccy, exp) {
     return get(OKX + '/api/v5/rubik/stat/option/open-interest-volume-strike?ccy=' + ccy + '&expTime=' + exp + '&period=8H', 300000).then(okxData).then(function (rows) {
       return rows.map(function (r) { return { strike: +r[1], call: +r[2], put: +r[3], callVol: +r[4], putVol: +r[5] }; }).sort(function (a, b) { return a.strike - b.strike; });
+    }).catch(function (e1) {
+      return optChain(ccy).then(function (list) {
+        var m = {};
+        list.forEach(function (x) {
+          if (x.exp !== exp) return;
+          var o = m[x.strike] || (m[x.strike] = { strike: x.strike, call: 0, put: 0, callVol: NaN, putVol: NaN, fromChain: true });
+          if (x.cp === 'C') o.call += x.oi; else o.put += x.oi;
+        });
+        var out = Object.keys(m).map(function (k) { return m[k]; }).sort(function (a, b) { return a.strike - b.strike; });
+        if (!out.length) throw e1;
+        return out;
+      }, function () { throw e1; });
+    });
+  }
+  /* 選擇權的參考現價：OKX 指數價格 */
+  function optIndex(ccy) {
+    return get(OKX + '/api/v5/market/index-tickers?instId=' + ccy + '-USD', 30000).then(okxData).then(function (rows) {
+      var v = rows[0] ? +rows[0].idxPx : NaN;
+      if (!isFinite(v)) throw err('沒有指數價格');
+      return v;
     });
   }
 
@@ -552,7 +597,7 @@
     spotCandles: spotCandles,
     coinbaseCandles: coinbaseCandles,
     fearGreed: fearGreed,
-    optRatio: optRatio, optExpiry: optExpiry, optStrike: optStrike,
+    optRatio: optRatio, optIndex: optIndex, optExpiry: optExpiry, optStrike: optStrike,
     okxLiqHist: okxLiqHist,
     liq: {
       start: monStart, stop: monStop,

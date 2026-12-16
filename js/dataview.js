@@ -779,9 +779,30 @@
         }).catch(function (er) { errs[e] = er.message || '拿不到'; return null; });
       });
       return Promise.all(jobs).then(function (rs) {
-        var oi = {}, lf = {};
+        var oi = {}, lf = {}, approx = {};
         rs.forEach(function (x, i) { if (x) { oi[EXS[i]] = x.oi; lf[EXS[i]] = x.lf; } });
-        return { candles: cd.rows, src: cd.src, oi: oi, lf: lf, errs: errs, per: rg.per };
+        var have = Object.keys(oi);
+        var miss = EXS.filter(function (e) { return !oi[e]; });
+        if (!miss.length || !have.length) return { candles: cd.rows, src: cd.src, oi: oi, lf: lf, errs: errs, per: rg.per, approx: approx };
+        // 拿不到持倉歷史的交易所：用它「目前」的持倉，照拿得到的交易所的持倉走勢等比例推回去（較粗略，會標示）
+        return D.coinNow(coin).then(function (now) {
+          var n = times.length, ref = new Array(n), last = NaN;
+          for (var i = 0; i < n; i++) {
+            var sum = 0, ok = true;
+            have.forEach(function (e) { var v = oi[e][i]; if (v == null || !isFinite(v)) ok = false; else sum += v; });
+            ref[i] = ok ? sum : null;
+            if (ok && sum > 0) last = sum;
+          }
+          miss.forEach(function (e) {
+            var cur = now && now[e] ? +now[e].oi : NaN;
+            if (!isFinite(cur) || cur <= 0 || !isFinite(last)) return;
+            var k = cur / last;
+            oi[e] = ref.map(function (v) { return v == null ? null : v * k; });
+            lf[e] = lf[have[0]];
+            approx[e] = true;
+          });
+          return { candles: cd.rows, src: cd.src, oi: oi, lf: lf, errs: errs, per: rg.per, approx: approx };
+        }, function () { return { candles: cd.rows, src: cd.src, oi: oi, lf: lf, errs: errs, per: rg.per, approx: approx }; });
       });
     });
     st.raw[key] = { t: Date.now(), p: p };
@@ -812,7 +833,7 @@
     var used = exsOn().filter(function (e) { return res.used.indexOf(e) >= 0; });
     var bad = exsOn().filter(function (e) { return res.used.indexOf(e) < 0; });
     return '<p class="dv-note">' + estBadge() + ' 這是用三家公開的未平倉量變化、多空比和假設的槓桿分佈推算出來的，不是交易所公布的真實強平單。顏色越亮代表那個價位「估計」堆積的強平金額越多，價格碰到後就當作已清算。' +
-      '使用：' + (used.length ? used.map(function (e) { return EXN[e]; }).join('、') : '無') + '。' +
+      '使用：' + (used.length ? used.map(function (e) { return EXN[e] + (dd.approx && dd.approx[e] ? '（持倉歷史拿不到，改用它目前的持倉、照其他家的走勢等比例推回去，比較粗略）' : ''); }).join('、') : '無') + '。' +
       (bad.length ? '沒算進去：' + bad.map(function (e) { return EXN[e] + (dd.errs[e] ? '（' + esc(dd.errs[e]) + '）' : ''); }).join('、') + '。' : '') +
       (dd.src !== 'binance' ? '價格來自 ' + (EXN[dd.src] || '幣安現貨') + '。' : '') + '模型從區間第一根 K 線開始累積，所以越早開的倉位越可能漏掉。</p>';
   }
@@ -972,18 +993,21 @@
       '<div class="dv-panel"><div class="dv-ph"><b>Put / Call 比</b><small>每 8 小時</small></div><div class="dv-chart" id="op-ratio" style="height:180px"></div></div>' +
       '<p class="dv-note">選擇權資料來自 OKX 公開統計（只有 OKX，不含其他選擇權平台）。最大痛點＝到期時讓買方總收益最少的價格，有人認為價格到期前容易被拉向這裡，只是參考。</p>';
     var spot = NaN;
-    Promise.all([D.optExpiry(ccy), D.optRatio(ccy).catch(function () { return []; }), Exchanges.fetchTickers('binance', [{ base: ccy, quote: 'USDT' }]).catch(function () { return null; })]).then(function (r) {
+    Promise.all([D.optExpiry(ccy), D.optRatio(ccy).catch(function () { return []; }), D.optIndex(ccy).catch(function () { return NaN; })]).then(function (r) {
       if (!alive(g)) return;
       var ex = r[0], ratio = r[1];
-      try { var tk = r[2] && (r[2][ccy + '/USDT'] || r[2][0]); spot = tk ? +(tk.last || tk.price) : NaN; } catch (e) { spot = NaN; }
+      spot = +r[2];
+      var chain = ex.some(function (x) { return x.fromChain; });
       var call = 0, put = 0;
       ex.forEach(function (x) { call += x.call; put += x.put; });
       var lastR = ratio[ratio.length - 1];
       $('op-cards').innerHTML = card('買權未平倉', fmtQ(call) + ' ' + ccy) + card('賣權未平倉', fmtQ(put) + ' ' + ccy) +
-        card('Put/Call 持倉比', lastR ? lastR.oi.toFixed(2) : (call ? (put / call).toFixed(2) : '—'), '大於 1：避險或看跌多') + card('Put/Call 成交比', lastR ? lastR.vol.toFixed(2) : '—');
+        card('Put/Call 持倉比', lastR ? lastR.oi.toFixed(2) : (call ? (put / call).toFixed(2) : '—'), '大於 1：避險或看跌多') + card('Put/Call 成交比', lastR ? lastR.vol.toFixed(2) : '—', lastR ? '' : '拿不到');
+      if (chain) $('op-cards').insertAdjacentHTML('afterend', '<p class="dv-note" id="op-chain">OKX 的選擇權統計拿不到，改用每一檔選擇權的未平倉量自己加總（沒有成交量和歷史）。</p>');
+      if (!ratio.length) $('op-ratio').innerHTML = '<p class="dv-note" style="padding:12px 0">拿不到 OKX 的 Put/Call 歷史，上面的持倉比是用目前未平倉量算的。</p>';
       var bars = ex.map(function (x, i) { var d = x.exp; return { x0: i, x1: i + 1, label: d.slice(4, 6) + '/' + d.slice(6, 8), up: [{ v: x.call, c: GREEN }], down: [{ v: x.put, c: RED }] }; });
       BarChart($('op-exp'), { height: 200, categorical: true, xMin: 0, xMax: bars.length, bars: bars, xTicks: 6,
-        tip: function (i) { var x = ex[i]; return '<b>' + x.exp.slice(0, 4) + '/' + x.exp.slice(4, 6) + '/' + x.exp.slice(6) + '</b><br>買權 ' + fmtQ(x.call) + '<br>賣權 ' + fmtQ(x.put) + '<br>成交 買 ' + fmtQ(x.callVol) + '　賣 ' + fmtQ(x.putVol); } });
+        tip: function (i) { var x = ex[i]; return '<b>' + x.exp.slice(0, 4) + '/' + x.exp.slice(4, 6) + '/' + x.exp.slice(6) + '</b><br>買權 ' + fmtQ(x.call) + '<br>賣權 ' + fmtQ(x.put) + (isFinite(x.callVol) ? '<br>成交 買 ' + fmtQ(x.callVol) + '　賣 ' + fmtQ(x.putVol) : ''); } });
       if (ratio.length) {
         var ch = lw($('op-ratio'));
         var s1 = ch.addSeries(LWC.LineSeries, { color: ACC, lineWidth: 2, priceFormat: pf(2), title: '持倉比', priceLineVisible: false });

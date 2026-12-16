@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '3.2.0';
+  var APP_VERSION = '3.2.1';
   var Ex = window.Exchanges;
   var $ = function (id) { return document.getElementById(id); };
 
