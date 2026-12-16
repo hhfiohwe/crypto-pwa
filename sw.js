@@ -3,7 +3,7 @@
  * 更新時只換這裡的快取，不會動到你的自選清單、設定、警報、畫線或金鑰（那些存在 localStorage），
  * 也不會動到逐筆成交紀錄（存在 IndexedDB）。
  */
-var VERSION = '3.1.0';
+var VERSION = '3.2.0';
 var CACHE = 'cpwa-shell-' + VERSION;
 var SHELL = [
   './',
@@ -23,6 +23,9 @@ var SHELL = [
   './js/studies.js',
   './js/chart.js',
   './js/domview.js',
+  './js/liqmodel.js',
+  './js/deriv.js',
+  './js/dataview.js',
   './js/app.js',
   './vendor/lightweight-charts.standalone.production.js',
   './icons/icon-180.png',

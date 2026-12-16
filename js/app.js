@@ -2,11 +2,11 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '3.1.0';
+  var APP_VERSION = '3.2.0';
   var Ex = window.Exchanges;
   var $ = function (id) { return document.getElementById(id); };
 
-  var VIEWS = { home: 'Clementia', watch: '市場', chart: '圖表', dom: '盤口', account: '帳戶', settings: '設定' };
+  var VIEWS = { home: 'Clementia', watch: '市場', chart: '圖表', dom: '盤口', data: '數據', account: '帳戶', settings: '設定' };
   var current = 'home';
   var editing = false;
   var tickers = {}; // tickers['BTC/USDT'].binance = {last, changePct, t}
@@ -94,9 +94,11 @@
     $('btn-edit').classList.toggle('hidden', view !== 'watch' || watchMode !== 'list');
     if (prev === 'chart' && view !== 'chart') { closeTools(); hideCharts(); }
     if (prev === 'dom' && view !== 'dom') DomView.hide();
+    if (prev === 'data' && view !== 'data' && window.DataView) DataView.hide();
     if (view === 'watch') { if (watchMode === 'screen') renderScreener(); else pairs().forEach(function (p) { updateRow(Ex.pairKey(p.base, p.quote)); }); }
     if (view === 'chart') openChart();
     if (view === 'dom') openDom();
+    if (view === 'data' && window.DataView) DataView.show($('view-data'));
     if (view === 'account') renderAccounts();
     if (view === 'settings') renderSettings();
     if (view === 'home') renderHome();
@@ -1484,6 +1486,8 @@
       ['layout', '多圖', '<rect x="3.5" y="4" width="7.5" height="7" rx="1.5"/><rect x="13" y="4" width="7.5" height="7" rx="1.5"/><rect x="3.5" y="13" width="7.5" height="7" rx="1.5"/><rect x="13" y="13" width="7.5" height="7" rx="1.5"/>'],
       ['studies', '指標庫', '<path d="M3.5 17 9 11l4 4 7.5-8.5"/><path d="M16 6.5h4.5V11"/>'],
       ['dom', '盤口', '<path d="M4 5h9M4 9.5h13M4 14.5h7M4 19h15"/>'],
+      ['data', '合約數據', '<path d="M4 20V10M9.3 20V5M14.6 20v-7M20 20V8"/>'],
+      ['liqmap', '清算地圖', '<path d="M3.5 20h17"/><path d="M5 20v-4M8 20v-9M11 20v-6M14 20v-12M17 20v-7M20 20v-3"/>'],
       ['alerts', '警報', '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>'],
       ['backup', '備份', '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/><path d="M4.5 16.5V19a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-2.5"/>'],
       ['settings', '設定', '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>']
@@ -1525,6 +1529,7 @@
         else if (q === 'layout') { go('chart'); openLayoutSheet(); }
         else if (q === 'studies') { go('chart'); openStudies(); }
         else if (q === 'dom') go('dom');
+        else if (q === 'data' || q === 'liqmap') { if (window.DataView) DataView.open(q === 'liqmap' ? 'map' : null); go('data'); }
         else if (q === 'alerts' || q === 'backup' || q === 'settings') {
           go('settings');
           var id = q === 'alerts' ? 'alerts-settings' : q === 'backup' ? 'card-backup' : null;
@@ -1673,6 +1678,7 @@
     setWatchMode('list');
     renderWatchlist();
     startFeed();
+    if (window.DataView) DataView.init({ toast: toast, sheet: sheet, closeSheet: closeSheet, openChart: function (b, q) { openSymbol(b, q); } });
     var ui = {};
     try { ui = JSON.parse(localStorage.getItem('cpwa:ui') || '{}'); } catch (e) {}
     go(VIEWS[ui.view] && ui.view !== 'settings' ? ui.view : 'home');

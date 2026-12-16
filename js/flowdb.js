@@ -71,6 +71,19 @@
     }).then(function (v) { return v || []; });
   }
 
+  // 3.2：所有幣的爆倉紀錄（全市場爆倉統計用）
+  function liqsSince(sinceMs) {
+    return tx('liq', 'readonly', function (s) {
+      var out = { value: [] };
+      var req = s.index('t').openCursor(IDBKeyRange.lowerBound(sinceMs));
+      req.onsuccess = function () {
+        var c = req.result;
+        if (c) { out.value.push(c.value); c.continue(); }
+      };
+      return out;
+    }).then(function (v) { return v || []; });
+  }
+
   function getMeta(id) {
     return tx('meta', 'readonly', function (s) {
       var out = { value: null };
@@ -99,6 +112,7 @@
     getMinutes: function (pair, sinceSec) { return rangeByPair('min', 'pm', pair, sinceSec); },
     putLiqs: function (recs) { return putMany('liq', recs); },
     getLiqs: function (pair, sinceMs) { return rangeByPair('liq', 'pt', pair, sinceMs); },
+    getAllLiqs: liqsSince,
     getMeta: getMeta,
     putMeta: putMeta,
     prune: prune
