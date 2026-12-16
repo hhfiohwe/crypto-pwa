@@ -90,8 +90,8 @@
 
   function col() {
     var m = S().colorMode;
-    if (m === 'gr') return { bid: '38,166,154', ask: '239,83,80', bidT: '#4fd1c5', askT: '#ff7b78' };
-    if (m === 'rg') return { bid: '239,83,80', ask: '38,166,154', bidT: '#ff7b78', askT: '#4fd1c5' };
+    if (m === 'gr') return { bid: '32,178,108', ask: '239,69,74', bidT: '#3fd68b', askT: '#ff6f73' };
+    if (m === 'rg') return { bid: '239,69,74', ask: '32,178,108', bidT: '#ff6f73', askT: '#3fd68b' };
     return { bid: '255,255,255', ask: '150,150,150', bidT: '#ffffff', askT: '#a8a8a8' };
   }
 
@@ -164,7 +164,7 @@
         ctx.fillText(fmtQ(r.ask), xA + 4, y + rowH / 2);
       }
       var inSpread = r.price >= L.bestBid && r.price <= L.bestAsk;
-      ctx.fillStyle = inSpread ? '#2a2a2a' : '#0d0d0d';
+      ctx.fillStyle = inSpread ? '#262a32' : '#0f1115';
       ctx.fillRect(xP + 1, y + 1, colPrice - 2, rowH - 2);
       ctx.fillStyle = isAskSide ? c.askT : isBidSide ? c.bidT : '#ffffff';
       ctx.textAlign = 'center';

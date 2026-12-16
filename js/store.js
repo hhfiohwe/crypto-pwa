@@ -22,7 +22,7 @@
         { base: 'SOL', quote: 'USDT' }
       ],
       settings: {
-        colorMode: 'bw',          // bw 黑白 / gr 綠漲紅跌 / rg 紅漲綠跌
+        colorMode: 'gr',          // bw 黑白 / gr 綠漲紅跌 / rg 紅漲綠跌（3.1 起預設綠漲紅跌）
         chartExchange: 'combined',// combined / binance / okx / bybit
         timeframe: '15m',
         indicators: {

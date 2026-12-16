@@ -163,7 +163,7 @@
   }
   function systemNotify(rec) {
     if (notifyState() !== 'granted') return;
-    var title = '幣看盤警報';
+    var title = 'Clementia 警報';
     var opts = { body: rec.text + '\n' + rec.detail, tag: rec.id + rec.at, icon: 'icons/icon-192.png' };
     if (navigator.serviceWorker && navigator.serviceWorker.ready) {
       navigator.serviceWorker.ready.then(function (reg) { return reg.showNotification(title, opts); })
@@ -256,7 +256,7 @@
     var standalone = navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
     var nsText = {
       granted: '系統通知：已允許',
-      denied: '系統通知：已拒絕（要到 iPhone 的「設定」→「通知」→「幣看盤」打開）',
+      denied: '系統通知：已拒絕（要到 iPhone 的「設定」→「通知」→「Clementia」打開）',
       'default': '系統通知：還沒允許',
       unsupported: standalone ? '系統通知：這台裝置不支援' : '系統通知：iPhone 要先「加入主畫面」，從主畫面打開才能允許（需 iOS 16.4 以上）'
     }[ns];

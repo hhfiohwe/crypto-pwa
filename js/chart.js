@@ -15,12 +15,12 @@
   var TZ_SHIFT = -new Date().getTimezoneOffset() * 60;
 
   var COLORS = {
-    bw: { up: '#ffffff', down: '#000000', upBorder: '#ffffff', downBorder: '#9a9a9a', upWick: '#ffffff', downWick: '#9a9a9a', volUp: 'rgba(255,255,255,0.38)', volDown: 'rgba(255,255,255,0.16)',
+    bw: { up: '#ffffff', down: '#0b0c0f', upBorder: '#ffffff', downBorder: '#9a9a9a', upWick: '#ffffff', downWick: '#9a9a9a', volUp: 'rgba(255,255,255,0.38)', volDown: 'rgba(255,255,255,0.16)',
           buyTxt: '#ffffff', sellTxt: '#9a9a9a', buyRGB: '255,255,255', sellRGB: '150,150,150', bodyDown: '#7a7a7a', heatRGB: '255,255,255' },
-    gr: { up: '#26a69a', down: '#ef5350', upBorder: '#26a69a', downBorder: '#ef5350', upWick: '#26a69a', downWick: '#ef5350', volUp: 'rgba(38,166,154,0.45)', volDown: 'rgba(239,83,80,0.45)',
-          buyTxt: '#4fd1c5', sellTxt: '#ff7b78', buyRGB: '38,166,154', sellRGB: '239,83,80', bodyDown: '#ef5350', heatRGB: '255,190,60' },
-    rg: { up: '#ef5350', down: '#26a69a', upBorder: '#ef5350', downBorder: '#26a69a', upWick: '#ef5350', downWick: '#26a69a', volUp: 'rgba(239,83,80,0.45)', volDown: 'rgba(38,166,154,0.45)',
-          buyTxt: '#ff7b78', sellTxt: '#4fd1c5', buyRGB: '239,83,80', sellRGB: '38,166,154', bodyDown: '#26a69a', heatRGB: '255,190,60' }
+    gr: { up: '#20b26c', down: '#ef454a', upBorder: '#20b26c', downBorder: '#ef454a', upWick: '#20b26c', downWick: '#ef454a', volUp: 'rgba(32,178,108,0.42)', volDown: 'rgba(239,69,74,0.42)',
+          buyTxt: '#3fd68b', sellTxt: '#ff6f73', buyRGB: '32,178,108', sellRGB: '239,69,74', bodyDown: '#ef454a', heatRGB: '255,150,70' },
+    rg: { up: '#ef454a', down: '#20b26c', upBorder: '#ef454a', downBorder: '#20b26c', upWick: '#ef454a', downWick: '#20b26c', volUp: 'rgba(239,69,74,0.42)', volDown: 'rgba(32,178,108,0.42)',
+          buyTxt: '#ff6f73', sellTxt: '#3fd68b', buyRGB: '239,69,74', sellRGB: '32,178,108', bodyDown: '#20b26c', heatRGB: '255,150,70' }
   };
   var MA_STYLE = [
     { color: '#ffffff', lineStyle: 0 },
@@ -816,7 +816,7 @@
       // 多單爆倉（被迫賣出）用跌的顏色，空單爆倉用漲的顏色
       ctx.fillStyle = l.side === 'long' ? 'rgba(' + c.sellRGB + ',0.8)' : 'rgba(' + c.buyRGB + ',0.8)';
       ctx.fill();
-      ctx.lineWidth = 1; ctx.strokeStyle = '#000'; ctx.stroke();
+      ctx.lineWidth = 1; ctx.strokeStyle = '#0b0c0f'; ctx.stroke();
       if (r > 8) { ctx.fillStyle = '#fff'; ctx.fillText((l.side === 'long' ? '多爆 ' : '空爆 ') + fmtAmt(l.usd), x + r + 2, y); }
     });
   }
@@ -1262,19 +1262,19 @@
     var chart = LWC.createChart(state.el, {
       autoSize: true,
       layout: {
-        background: { type: 'solid', color: '#000000' },
-        textColor: '#d0d0d0',
+        background: { type: 'solid', color: '#0b0c0f' },
+        textColor: '#a9aeb8',
         fontSize: 11,
         attributionLogo: false,
-        panes: { separatorColor: '#333333', separatorHoverColor: '#555555', enableResize: true }
+        panes: { separatorColor: '#23262d', separatorHoverColor: '#3a3f48', enableResize: true }
       },
-      grid: { vertLines: { color: '#141414' }, horzLines: { color: '#141414' } },
-      rightPriceScale: { borderColor: '#333333' },
-      timeScale: { borderColor: '#333333', timeVisible: o.tf !== '1d' && o.tf !== '1w', secondsVisible: !!Ex.TF[o.tf].seconds, rightOffset: 6 },
+      grid: { vertLines: { color: '#14161b' }, horzLines: { color: '#14161b' } },
+      rightPriceScale: { borderColor: '#23262d' },
+      timeScale: { borderColor: '#23262d', timeVisible: o.tf !== '1d' && o.tf !== '1w', secondsVisible: !!Ex.TF[o.tf].seconds, rightOffset: 6 },
       crosshair: {
         mode: 0,
-        vertLine: { color: '#777777', labelBackgroundColor: '#333333' },
-        horzLine: { color: '#777777', labelBackgroundColor: '#333333' }
+        vertLine: { color: '#6b7280', labelBackgroundColor: '#2a2e36' },
+        horzLine: { color: '#6b7280', labelBackgroundColor: '#2a2e36' }
       },
       localization: { locale: 'zh-TW' }
     });

@@ -319,3 +319,185 @@ pre.help { white-space: pre-wrap; font-size: 12px; color: #cfcfcf; background: #
 .chart-wrap.grid:not(.lay-1) .chart-legend { font-size: 11px; }
 .sort-row label { display: flex; align-items: center; gap: 6px; width: auto; margin: 0; }
 .sort-row select { width: auto; min-height: 32px; font-size: 14px; padding: 4px 10px; }
+
+/* =====================================================================
+   3.1 Clementia 版面：深色、緊湊的交易 App 風格（原創設計）
+   顏色只在這裡定義，下面覆蓋前面的舊樣式
+   ===================================================================== */
+:root {
+  --bg: #0b0c0f;
+  --bg2: #101216;
+  --surface: #14161b;
+  --surface2: #1c1f26;
+  --surface3: #262a32;
+  --fg: #eef0f3;
+  --muted: #858b97;
+  --faint: #5b616c;
+  --line: #1f2228;
+  --card: #14161b;
+  --accent: #ff8a3d;
+  --accent2: #ffb35c;
+  --accent-ink: #1a0f06;
+  --up: #e8eaee; --down: #8c8c8c;
+  --up-bg: #3a3e47; --down-bg: #2a2d34;
+  --radius: 12px;
+}
+body.c-gr { --up: #20b26c; --down: #ef454a; --up-bg: #20b26c; --down-bg: #ef454a; }
+body.c-rg { --up: #ef454a; --down: #20b26c; --up-bg: #ef454a; --down-bg: #20b26c; }
+html, body { background: var(--bg); }
+a { color: var(--accent2); }
+.up, body.c-gr .up, body.c-rg .up { color: var(--up); }
+.down, body.c-gr .down, body.c-rg .down { color: var(--down); }
+
+/* 標題列 */
+.topbar { background: rgba(11,12,15,0.94); border-bottom: 1px solid var(--line); }
+.brand { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.brand .logo { width: 26px; height: 26px; flex: none; }
+.topbar h1 { font-size: 18px; font-weight: 700; letter-spacing: 0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body[data-view="home"] .topbar h1 { font-size: 19px; letter-spacing: 0.4px; }
+.icon-btn { background: none; border: 0; min-width: var(--tap); min-height: var(--tap); display: inline-flex; align-items: center; justify-content: center; color: var(--muted); cursor: pointer; border-radius: 10px; }
+.icon-btn svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.icon-btn.on, .icon-btn:active { color: var(--fg); background: var(--surface2); }
+.txt-btn { color: var(--fg); font-size: 15px; }
+.net-dot { border-color: var(--faint); }
+.net-dot.ok { background: #20b26c; border-color: #20b26c; }
+.net-dot.partial { background: linear-gradient(90deg, var(--accent) 50%, transparent 50%); border-color: var(--accent); }
+
+/* 下方分頁 */
+.tabbar { background: rgba(11,12,15,0.97); border-top: 1px solid var(--line); }
+.tabbar button { color: var(--faint); font-size: 10.5px; gap: 3px; }
+.tabbar svg.ico { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.tabbar button.active { color: var(--fg); font-weight: 600; }
+.tabbar button.active svg.ico { stroke: var(--accent); stroke-width: 2; }
+
+/* 輸入、按鈕 */
+input[type=text], input[type=url], input[type=password], input[type=number], input[type=email], select, textarea {
+  background: var(--surface2); border: 1px solid transparent; border-radius: 10px;
+}
+input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); }
+.btn { background: var(--surface2); border: 1px solid transparent; border-radius: 10px; font-weight: 500; }
+.btn:active { background: var(--surface3); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
+.btn.primary:active { background: #f07a2c; }
+.btn.danger { background: rgba(239,69,74,0.12); color: #ff7b7f; border-color: transparent; }
+.link-btn { background: none; border: 0; color: var(--muted); font-size: 13px; min-height: 36px; padding: 0 4px; cursor: pointer; }
+
+/* 分段按鈕：深灰底、選中時亮一點（不是白底） */
+.seg { border: 0; background: var(--surface); border-radius: 9px; padding: 2px; gap: 2px; }
+.seg button { border-right: 0; border-radius: 7px; color: var(--muted); min-height: 36px; font-size: 13.5px; }
+.seg button.on { background: var(--surface3); color: var(--fg); font-weight: 600; }
+#seg-ind button.on, #seg-draw button.on { background: rgba(255,138,61,0.16); color: var(--accent2); }
+.seg.wide { background: transparent; padding: 0; margin: 6px 12px 2px; border-bottom: 1px solid var(--line); border-radius: 0; gap: 18px; justify-content: flex-start; }
+.seg.wide button { flex: none; background: none; border-radius: 0; padding: 0 2px; min-height: 42px; font-size: 16px; color: var(--muted); position: relative; }
+.seg.wide button.on { background: none; color: var(--fg); font-weight: 700; }
+.seg.wide button.on::after { content: ''; position: absolute; left: 25%; right: 25%; bottom: -1px; height: 3px; border-radius: 2px; background: var(--accent); }
+
+/* 清單分頁（膠囊） */
+.list-tabs { padding: 8px 12px 4px; }
+.list-tabs button { border: 0; background: var(--surface); color: var(--muted); min-height: 32px; border-radius: 8px; font-size: 13.5px; }
+.list-tabs button.on { background: var(--surface3); color: var(--fg); font-weight: 600; }
+.list-tabs button.add { border: 1px dashed var(--surface3); background: transparent; }
+.chip { border: 0; background: var(--surface2); border-radius: 8px; }
+.chip.on { background: rgba(255,138,61,0.16); color: var(--accent2); }
+
+/* 自選列表：更緊湊，漲跌用色塊 */
+.ex-status { padding: 6px 16px 2px; font-size: 11.5px; }
+.wl-row { padding: 10px 16px; min-height: 64px; border-bottom: 1px solid var(--line); gap: 2px 12px; }
+.wl-row:active { background: var(--bg2); }
+.wl-sym { font-size: 16px; }
+.wl-chg { align-self: start; min-width: 78px; height: 30px; line-height: 30px; padding: 0 8px; border-radius: 6px; font-size: 14px; font-weight: 600; text-align: center; color: #fff; background: var(--surface2); }
+.wl-chg.up { background: var(--up-bg); color: #fff; }
+.wl-chg.down { background: var(--down-bg); color: #fff; }
+.wl-prices { font-size: 12.5px; }
+.wl-prices .p span:first-child { color: var(--faint); font-size: 10.5px; }
+.wl-prices .p .flash { background: var(--surface3); }
+.wl-gap { font-size: 11px; color: var(--faint); }
+.wl-gap b { color: var(--muted); font-weight: 600; }
+
+/* 卡片、面板 */
+.card { background: var(--surface); border: 0; border-radius: var(--radius); }
+.card h2 { font-size: 15px; }
+.warn-box { border-color: var(--surface3); background: var(--bg2); }
+.tbl th, .tbl td { border-bottom-color: var(--line); }
+.sheet { background: rgba(0,0,0,0.55); }
+.sheet-box { background: var(--bg2); border: 0; border-top: 1px solid var(--line); }
+.sheet-head { padding-top: 10px; }
+.modal-box { background: var(--surface); border: 1px solid var(--line); }
+.toast { background: var(--surface3); color: var(--fg); }
+.alert-banner { background: var(--surface3); color: var(--fg); border-left: 3px solid var(--accent); }
+.alert-banner .txt-btn { color: var(--accent2); }
+.update-banner { background: var(--accent); color: var(--accent-ink); }
+pre.help { background: var(--surface); color: #cfd3da; }
+.plain-list li { border-bottom-color: var(--line); }
+.about-maker { margin: 6px 0 4px; font-size: 14px; color: var(--fg); }
+
+/* 圖表區 */
+.chart-controls { border-bottom: 1px solid var(--line); }
+.chart-controls .row { gap: 6px; }
+.symbol-select { background: var(--surface); font-size: 17px; border: 0; }
+.chart-wrap.grid { background: var(--line); }
+.chart-cell { background: var(--bg); }
+.chart-cell.active::after { border-color: var(--accent); }
+.chart-legend { color: #d7dae0; text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg); }
+.chart-note { border-top: 1px solid var(--line); }
+.dom-tape li.big { background: var(--surface2); }
+.scr-list .up { color: var(--up); } .scr-list .down { color: var(--down); }
+.scr-list li { border-bottom-color: var(--line); }
+
+/* ---------- 首頁 ---------- */
+#view-home { max-width: 820px; margin: 0 auto; }
+.home { padding: 4px 0 12px; }
+.hero { display: flex; align-items: center; gap: 12px; padding: 12px 16px 6px; }
+.hero-name { font-size: 26px; font-weight: 800; letter-spacing: 0.3px;
+  background: linear-gradient(90deg, var(--accent2), var(--accent)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hero-sub { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+.home-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 8px 12px 4px; }
+.hcard { text-align: left; background: var(--surface); border: 0; border-radius: var(--radius); padding: 10px 10px 6px; display: flex; flex-direction: column; gap: 1px; cursor: pointer; min-width: 0; color: var(--fg); }
+.hcard:active { background: var(--surface2); }
+.hc-sym { font-size: 13px; font-weight: 700; }
+.hc-sym small { color: var(--faint); font-weight: 400; font-size: 11px; }
+.hc-price { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.hc-chg { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.spark { width: 100%; height: 30px; margin-top: 4px; display: block; }
+.spark polyline { fill: none; stroke: var(--up); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+.spark polygon.fill { fill: var(--up); opacity: 0.1; }
+.spark.down polyline { stroke: var(--down); }
+.spark.down polygon.fill { fill: var(--down); }
+.quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; padding: 10px 8px 4px; }
+.quick button { background: none; border: 0; color: var(--fg); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0; min-height: 68px; cursor: pointer; border-radius: 12px; font-size: 12px; }
+.quick button:active { background: var(--surface); }
+.quick svg { width: 40px; height: 40px; padding: 9px; border-radius: 12px; background: var(--surface); fill: none; stroke: var(--accent2); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.panel { margin: 10px 12px 0; background: var(--surface); border-radius: var(--radius); padding: 4px 0 6px; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px 0; min-height: 44px; }
+.panel-title { font-size: 16px; font-weight: 700; }
+.tabs-line { display: flex; gap: 18px; }
+.tabs-line button { background: none; border: 0; color: var(--muted); font-size: 15px; min-height: 40px; padding: 0 1px; position: relative; cursor: pointer; }
+.tabs-line button.on { color: var(--fg); font-weight: 700; }
+.tabs-line button.on::after { content: ''; position: absolute; left: 20%; right: 20%; bottom: 4px; height: 3px; border-radius: 2px; background: var(--accent); }
+.mk-head, .mk-list li { display: grid; grid-template-columns: 1.4fr 1fr 84px; gap: 8px; align-items: center; padding: 0 12px; }
+.mk-head { font-size: 11.5px; color: var(--faint); min-height: 28px; }
+.mk-head span:nth-child(2), .mk-head span:nth-child(3), .mk-price { text-align: right; }
+.mk-list { list-style: none; margin: 0; padding: 0; }
+.mk-list li { min-height: 54px; cursor: pointer; }
+.mk-list li:active { background: var(--surface2); }
+.mk-sym { display: flex; flex-wrap: wrap; align-items: baseline; min-width: 0; }
+.mk-sym b { font-size: 15px; }
+.mk-sym small { color: var(--faint); font-size: 11.5px; margin-left: 2px; }
+.mk-sym em { flex-basis: 100%; font-style: normal; font-size: 11px; color: var(--faint); }
+.mk-price { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pill { display: inline-block; text-align: center; height: 30px; line-height: 30px; border-radius: 6px; font-size: 13.5px; font-weight: 600; background: var(--surface2); color: #fff; }
+.pill.up-bg { background: var(--up-bg); }
+.pill.down-bg { background: var(--down-bg); }
+.mk-list li.mk-empty { display: block; color: var(--muted); font-size: 13px; padding: 16px 12px; cursor: default; min-height: 0; }
+.panel-foot { color: var(--faint); font-size: 11px; margin: 4px 12px 2px; }
+.home-foot { text-align: center; color: var(--faint); font-size: 12px; margin: 18px 0 6px; }
+@media (min-width: 700px) {
+  .home-cards { gap: 10px; }
+  .hc-price { font-size: 20px; }
+  .quick { grid-template-columns: repeat(8, 1fr); }
+}
+body .wl-chg.up, body .wl-chg.down { color: #fff; }
+body[data-view="home"] .topbar h1 { background: linear-gradient(90deg, var(--accent2), var(--accent)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.hero-name { font-size: 21px; font-weight: 700; color: var(--fg); background: none; -webkit-background-clip: border-box; background-clip: border-box; }
+input[type=search] { -webkit-appearance: none; appearance: none; background: var(--surface2); border: 1px solid transparent; border-radius: 10px; min-height: var(--tap); padding: 8px 12px; width: 100%; color: var(--fg); }
+input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
