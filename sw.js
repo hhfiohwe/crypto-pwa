@@ -1,8 +1,9 @@
 /* Service Worker：把 App 本身的檔案存在手機裡，沒網路也能打開。
  * 行情資料一律走網路，不會被快取。
- * 更新時只換這裡的快取，不會動到你的自選清單、設定或金鑰（那些存在 localStorage）。
+ * 更新時只換這裡的快取，不會動到你的自選清單、設定、警報、畫線或金鑰（那些存在 localStorage），
+ * 也不會動到逐筆成交紀錄（存在 IndexedDB）。
  */
-var VERSION = '1.0.0';
+var VERSION = '2.0.0';
 var CACHE = 'cpwa-shell-' + VERSION;
 var SHELL = [
   './',
@@ -14,7 +15,13 @@ var SHELL = [
   './js/exchanges.js',
   './js/private.js',
   './js/sync.js',
+  './js/flowdb.js',
+  './js/flow.js',
+  './js/book.js',
+  './js/futures.js',
+  './js/alerts.js',
   './js/chart.js',
+  './js/domview.js',
   './js/app.js',
   './vendor/lightweight-charts.standalone.production.js',
   './icons/icon-180.png',

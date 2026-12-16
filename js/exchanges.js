@@ -19,6 +19,7 @@
   // 時間週期對照
   var TF = {
     '1m':  { sec: 60,    binance: '1m',  okx: '1m',  bybit: '1'   },
+    '5m':  { sec: 300,   binance: '5m',  okx: '5m',  bybit: '5'   },
     '15m': { sec: 900,   binance: '15m', okx: '15m', bybit: '15'  },
     '1h':  { sec: 3600,  binance: '1h',  okx: '1H',  bybit: '60'  },
     '4h':  { sec: 14400, binance: '4h',  okx: '4H',  bybit: '240' },
@@ -95,7 +96,8 @@
         .then(function (j) {
           if (!Array.isArray(j)) throw ExError('unlisted', '幣安沒有這個交易對');
           return j.map(function (k) {
-            return { time: Math.floor(k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] };
+            // k[9]：主動買入量（taker buy），用來算 Delta
+            return { time: Math.floor(k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5], buyVol: k[9] !== undefined ? +k[9] : undefined };
           });
         });
     } else if (ex === 'okx') {
@@ -342,7 +344,7 @@
         onMessage: function (m) {
           var k = m && m.data && m.data.k;
           if (!k) return;
-          onCandle({ time: Math.floor(k.t / 1000), open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v });
+          onCandle({ time: Math.floor(k.t / 1000), open: +k.o, high: +k.h, low: +k.l, close: +k.c, volume: +k.v, buyVol: k.V !== undefined ? +k.V : undefined });
         }
       });
     } else if (ex === 'okx') {
@@ -394,7 +396,10 @@
         var x = volMaps[ex][c.time];
         if (typeof x === 'number') { v += x; parts[ex] = x; }
       });
-      return { time: c.time, open: c.open, high: c.high, low: c.low, close: c.close, volume: v, parts: parts };
+      var out = { time: c.time, open: c.open, high: c.high, low: c.low, close: c.close, volume: v, parts: parts };
+      // 幣安的主動買入比例（合併圖沒有逐筆資料時，用來估算 Delta）
+      if (main === 'binance' && c.buyVol !== undefined && c.volume > 0) out.buyRatio = c.buyVol / c.volume;
+      return out;
     });
     return { candles: candles, main: main, used: avail };
   }
@@ -410,6 +415,9 @@
     klineStream: klineStream,
     combine: combine,
     ManagedSocket: ManagedSocket,
-    getJSON: getJSON
+    getJSON: getJSON,
+    binanceGet: binanceGet,
+    WS: { binance: BINANCE_WS, okxPublic: OKX_WS_PUBLIC, okxBusiness: OKX_WS_BUSINESS, bybitSpot: BYBIT_WS },
+    REST: { okx: OKX_REST, bybit: BYBIT_REST }
   };
 })();

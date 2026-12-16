@@ -55,17 +55,60 @@
         <div class="row scroll">
           <div class="seg" id="seg-tf" role="group" aria-label="週期">
             <button type="button" data-v="1m">1分</button>
+            <button type="button" data-v="5m">5分</button>
             <button type="button" data-v="15m">15分</button>
             <button type="button" data-v="1h">1時</button>
             <button type="button" data-v="4h">4時</button>
             <button type="button" data-v="1d">日</button>
           </div>
+          <div class="seg" id="seg-tools" role="group" aria-label="工具">
+            <button type="button" data-v="draw">畫線</button>
+            <button type="button" data-v="alert">警報</button>
+            <button type="button" data-v="replay">回放</button>
+          </div>
+        </div>
+        <div class="row scroll">
           <div class="seg toggles" id="seg-ind" role="group" aria-label="指標">
             <button type="button" data-v="ma">MA</button>
             <button type="button" data-v="volume">量</button>
             <button type="button" data-v="rsi">RSI</button>
             <button type="button" data-v="macd">MACD</button>
+            <button type="button" data-v="footprint">足跡</button>
+            <button type="button" data-v="delta">Delta</button>
+            <button type="button" data-v="cvd">累積Δ</button>
+            <button type="button" data-v="vprofile">分佈</button>
+            <button type="button" data-v="heatmap">熱力</button>
+            <button type="button" data-v="bubbles">大單</button>
+            <button type="button" data-v="liq">爆倉</button>
+            <button type="button" data-v="oi">OI</button>
           </div>
+        </div>
+        <div class="row scroll tool-bar hidden" id="draw-bar">
+          <div class="seg" id="seg-draw" role="group" aria-label="畫線工具">
+            <button type="button" data-v="hline">水平線</button>
+            <button type="button" data-v="trend">趨勢線</button>
+            <button type="button" data-v="ray">射線</button>
+            <button type="button" data-v="rect">方框</button>
+            <button type="button" data-v="fib">斐波那契</button>
+            <button type="button" data-v="alert">點圖設警報</button>
+            <button type="button" data-v="erase">刪除</button>
+          </div>
+          <button type="button" class="btn sm danger" id="btn-draw-clear">全部清除</button>
+          <button type="button" class="btn sm" id="btn-draw-done">完成</button>
+        </div>
+        <div class="draw-hint hidden" id="draw-hint"></div>
+        <div class="row scroll tool-bar hidden" id="replay-bar">
+          <span class="replay-label" id="replay-label">回放</span>
+          <button type="button" class="btn sm" id="rp-back" aria-label="上一根">◀︎</button>
+          <button type="button" class="btn sm primary" id="rp-play">播放</button>
+          <button type="button" class="btn sm" id="rp-fwd" aria-label="下一根">▶︎</button>
+          <div class="seg" id="seg-speed" role="group" aria-label="速度">
+            <button type="button" data-v="1">1x</button>
+            <button type="button" data-v="2">2x</button>
+            <button type="button" data-v="5">5x</button>
+            <button type="button" data-v="10">10x</button>
+          </div>
+          <button type="button" class="btn sm" id="rp-exit">結束回放</button>
         </div>
       </div>
       <div class="chart-wrap">
@@ -73,6 +116,22 @@
         <div id="chart-legend" class="chart-legend"></div>
       </div>
       <div id="chart-note" class="chart-note"></div>
+    </section>
+
+    <!-- 盤口 -->
+    <section id="view-dom" class="view" aria-label="盤口">
+      <div class="chart-controls">
+        <div class="row">
+          <select id="dom-symbol" class="symbol-select" aria-label="幣種"></select>
+          <div class="seg" id="dom-ex" role="group" aria-label="交易所">
+            <button type="button" data-v="combined">合併</button>
+            <button type="button" data-v="binance">幣安</button>
+            <button type="button" data-v="okx">OKX</button>
+            <button type="button" data-v="bybit">Bybit</button>
+          </div>
+        </div>
+      </div>
+      <div id="dom-root" class="dom-root"></div>
     </section>
 
     <!-- 帳戶 -->
@@ -101,8 +160,48 @@
       </div>
 
       <div class="card">
+        <h2>訂單流</h2>
+        <label class="field">足跡圖顯示
+          <select id="set-fp">
+            <option value="bidask">買賣量（左賣、右買）</option>
+            <option value="delta">每格 Delta（買減賣）</option>
+            <option value="volume">每格總量</option>
+          </select>
+        </label>
+        <label class="field">失衡標記倍數（斜對角買賣量相差幾倍就標出）
+          <input id="set-imb" type="number" inputmode="decimal" min="1.5" max="10" step="0.5">
+        </label>
+        <label class="field">大單門檻（單筆成交金額，0 = 自動）
+          <input id="set-big" type="number" inputmode="decimal" min="0" step="any">
+        </label>
+        <label class="field">成交量分佈範圍
+          <select id="set-vp">
+            <option value="visible">畫面上看得到的 K 線</option>
+            <option value="session">今天（從當地 0 點起）</option>
+          </select>
+        </label>
+        <label class="field">價值區涵蓋比例（%）
+          <input id="set-va" type="number" inputmode="numeric" min="50" max="95" step="1">
+        </label>
+        <label class="field">熱力圖亮度
+          <select id="set-heat">
+            <option value="0.5">暗</option>
+            <option value="1">一般</option>
+            <option value="2">亮</option>
+            <option value="4">很亮</option>
+          </select>
+        </label>
+        <p class="hint">逐筆成交只存在這台裝置，最多保留 48 小時，不會匯出、不會同步。熱力圖只存在記憶體，關掉 App 就清空。</p>
+      </div>
+
+      <div class="card">
+        <h2>警報</h2>
+        <div id="alerts-settings"></div>
+      </div>
+
+      <div class="card">
         <h2>備份</h2>
-        <p class="hint">備份包含自選清單和設定，不含交易所金鑰。換手機或重裝前先匯出一份。</p>
+        <p class="hint">備份包含自選清單、設定、警報和畫線，不含交易所金鑰和逐筆成交資料。換手機或重裝前先匯出一份。</p>
         <div class="btn-row">
           <button id="btn-export" class="btn" type="button">匯出備份</button>
           <button id="btn-copy" class="btn" type="button">複製備份文字</button>
@@ -147,6 +246,7 @@
   <nav class="tabbar" id="tabbar">
     <button type="button" data-view="watch" class="active"><span class="ico">☰</span><span>自選</span></button>
     <button type="button" data-view="chart"><span class="ico">▥</span><span>圖表</span></button>
+    <button type="button" data-view="dom"><span class="ico">≡</span><span>盤口</span></button>
     <button type="button" data-view="account"><span class="ico">◎</span><span>帳戶</span></button>
     <button type="button" data-view="settings"><span class="ico">⚙︎</span><span>設定</span></button>
   </nav>
@@ -158,6 +258,13 @@
       <div id="modal-buttons" class="btn-row"></div>
     </div>
   </div>
+  <div id="sheet" class="sheet hidden" role="dialog" aria-modal="true">
+    <div class="sheet-box">
+      <div class="sheet-head"><h2 id="sheet-title"></h2><button type="button" class="txt-btn" id="sheet-close">關閉</button></div>
+      <div id="sheet-body" class="sheet-body"></div>
+    </div>
+  </div>
+  <div id="alert-banners" class="alert-banners"></div>
   <div id="toast" class="toast hidden"></div>
   <button id="update-banner" class="update-banner hidden" type="button">有新版本，點這裡更新（資料會保留）</button>
 
@@ -167,7 +274,13 @@
   <script src="js/exchanges.js"></script>
   <script src="js/private.js"></script>
   <script src="js/sync.js"></script>
+  <script src="js/flowdb.js"></script>
+  <script src="js/flow.js"></script>
+  <script src="js/book.js"></script>
+  <script src="js/futures.js"></script>
+  <script src="js/alerts.js"></script>
   <script src="js/chart.js"></script>
+  <script src="js/domview.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

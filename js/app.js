@@ -2,11 +2,11 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.0.0';
+  var APP_VERSION = '2.0.0';
   var Ex = window.Exchanges;
   var $ = function (id) { return document.getElementById(id); };
 
-  var VIEWS = { watch: '自選', chart: '圖表', account: '帳戶', settings: '設定' };
+  var VIEWS = { watch: '自選', chart: '圖表', dom: '盤口', account: '帳戶', settings: '設定' };
   var current = 'watch';
   var editing = false;
   var tickers = {}; // tickers['BTC/USDT'].binance = {last, changePct, t}
@@ -68,6 +68,16 @@
       .then(function (r) { return r.value; });
   }
 
+  // 底部面板：給警報等用。bind(root) 在每次重畫後綁定按鈕
+  function sheet(title, html, bind) {
+    $('sheet-title').textContent = title;
+    var body = $('sheet-body');
+    body.innerHTML = html;
+    $('sheet').classList.remove('hidden');
+    if (bind) bind(body);
+  }
+  function closeSheet() { $('sheet').classList.add('hidden'); $('sheet-body').innerHTML = ''; }
+
   /* ---------- 分頁 ---------- */
   function go(view) {
     if (!VIEWS[view]) return;
@@ -79,9 +89,11 @@
     document.querySelectorAll('#tabbar button').forEach(function (b) { b.classList.toggle('active', b.dataset.view === view); });
     $('title').textContent = VIEWS[view];
     $('btn-edit').classList.toggle('hidden', view !== 'watch');
-    if (prev === 'chart' && view !== 'chart') ChartView.hide();
+    if (prev === 'chart' && view !== 'chart') { ChartView.hide(); closeTools(); }
+    if (prev === 'dom' && view !== 'dom') DomView.hide();
     if (view === 'watch') pairs().forEach(function (p) { updateRow(Ex.pairKey(p.base, p.quote)); });
     if (view === 'chart') openChart();
+    if (view === 'dom') openDom();
     if (view === 'account') renderAccounts();
     if (view === 'settings') renderSettings();
     try { localStorage.setItem('cpwa:ui', JSON.stringify({ view: view })); } catch (e) {}
@@ -162,6 +174,7 @@
     if (!tickers[k]) tickers[k] = {};
     var prev = tickers[k][ex];
     tickers[k][ex] = { last: v.last, changePct: v.changePct, t: Date.now() };
+    if (isFinite(v.last)) Alerts.onPrice(k, ex, v.last);
     if (current !== 'watch') return;
     rowQueue[k] = prev && prev.last !== v.last ? ex : (rowQueue[k] || null);
     if (rowRaf) return;
@@ -259,7 +272,8 @@
       base: parts[0] || 'BTC', quote: parts[1] || 'USDT',
       exchange: S().chartExchange, tf: S().timeframe,
       indicators: Object.assign({}, S().indicators),
-      maPeriods: S().maPeriods.slice(), colorMode: S().colorMode
+      maPeriods: S().maPeriods.slice(), colorMode: S().colorMode,
+      flow: Object.assign({}, S().flow)
     };
   }
 
@@ -273,6 +287,7 @@
     document.querySelectorAll('#seg-ex button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === o.exchange); });
     document.querySelectorAll('#seg-tf button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === o.tf); });
     document.querySelectorAll('#seg-ind button').forEach(function (b) { b.classList.toggle('on', !!o.indicators[b.dataset.v]); });
+    renderToolState();
   }
 
   function openChart() {
@@ -299,6 +314,109 @@
       renderChartControls();
       ChartView.restyle(chartOpts());
     };
+    setupTools();
+  }
+
+  /* ---------- 圖表工具：畫線、警報、回放 ---------- */
+  var toolPanel = null; // 'draw' | 'replay' | null
+  var DRAW_HINT = {
+    hline: '點圖表上的位置，畫一條水平線。',
+    trend: '點兩下：第一下是起點，第二下是終點。',
+    ray: '點兩下：起點和方向，線會一直延伸到右邊。',
+    rect: '點兩下：方框的兩個對角。',
+    fib: '點兩下：先點高點（或低點），再點低點（或高點）。',
+    alert: '點圖表上的價位，就用那個價格設警報。',
+    erase: '點一下要刪除的線。',
+    'replay-pick': '點圖表上的一根 K 線，從那裡開始回放。'
+  };
+  function closeTools() {
+    if (toolPanel === 'replay') ChartView.replay.stop();
+    toolPanel = null;
+    ChartView.setTool(null);
+    renderToolState();
+  }
+  function renderToolState() {
+    var cs = ChartView._state;
+    var mode = cs.tool.mode;
+    document.querySelectorAll('#seg-tools button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === toolPanel); });
+    $('draw-bar').classList.toggle('hidden', toolPanel !== 'draw');
+    $('replay-bar').classList.toggle('hidden', toolPanel !== 'replay');
+    document.querySelectorAll('#seg-draw button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === mode); });
+    var hint = '';
+    if (mode) {
+      hint = DRAW_HINT[mode] || '';
+      if (cs.tool.a) hint = '已點第一下，再點一下完成。';
+    }
+    $('draw-hint').textContent = hint;
+    $('draw-hint').classList.toggle('hidden', !hint);
+    var r = cs.replay;
+    $('replay-label').textContent = r.active ? '回放中' : '先點圖表選起點';
+    $('rp-play').textContent = r.playing ? '暫停' : '播放';
+    ['rp-back', 'rp-play', 'rp-fwd'].forEach(function (id) { $(id).disabled = !r.active; });
+    document.querySelectorAll('#seg-speed button').forEach(function (b) { b.classList.toggle('on', +b.dataset.v === r.speed); });
+  }
+  function setupTools() {
+    ChartView.onChange(renderToolState);
+    $('seg-tools').onclick = function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      var v = b.dataset.v;
+      if (v === 'alert') { var o = chartOpts(); Alerts.openPanel(o.base + '/' + o.quote); return; }
+      if (toolPanel === v) { closeTools(); return; }
+      if (toolPanel === 'replay') ChartView.replay.stop();
+      ChartView.setTool(null);
+      toolPanel = v;
+      if (v === 'draw') ChartView.setTool('trend');
+      if (v === 'replay') ChartView.replay.start();
+      renderToolState();
+    };
+    $('seg-draw').onclick = function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      ChartView.setTool(ChartView._state.tool.mode === b.dataset.v ? null : b.dataset.v);
+    };
+    $('btn-draw-done').onclick = closeTools;
+    $('btn-draw-clear').onclick = function () {
+      var o = chartOpts();
+      var n = (data().drawings[o.base + '/' + o.quote] || []).length;
+      if (!n) { toast('這個幣還沒有畫線'); return; }
+      confirmBox('要刪除 ' + o.base + '/' + o.quote + ' 的全部 ' + n + ' 條畫線嗎？刪了不能復原。', '全部刪除').then(function (ok) { if (ok) ChartView.clearDrawings(); });
+    };
+    $('rp-back').onclick = function () { ChartView.replay.pause(); ChartView.replay.step(-1); };
+    $('rp-fwd').onclick = function () { ChartView.replay.pause(); ChartView.replay.step(1); };
+    $('rp-play').onclick = function () { if (ChartView._state.replay.playing) ChartView.replay.pause(); else ChartView.replay.play(); };
+    $('rp-exit').onclick = closeTools;
+    $('seg-speed').onclick = function (e) { var b = e.target.closest('button'); if (b) ChartView.replay.speed(+b.dataset.v); };
+  }
+
+  /* ---------- 盤口 ---------- */
+  function renderDomControls() {
+    var o = chartOpts();
+    $('dom-symbol').innerHTML = pairs().map(function (p) {
+      var k = p.base + '/' + p.quote;
+      return '<option value="' + esc(k) + '"' + (k === o.base + '/' + o.quote ? ' selected' : '') + '>' + esc(k) + '</option>';
+    }).join('') || '<option>（清單是空的）</option>';
+    document.querySelectorAll('#dom-ex button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === o.exchange); });
+  }
+  function openDom() {
+    renderDomControls();
+    if (!pairs().length) { DomView.hide(); $('dom-root').querySelector('#dom-stats').textContent = '自選清單是空的，先到「自選」加入幣種。'; return; }
+    DomView.show(chartOpts());
+  }
+  function setupDom() {
+    DomView.mount($('dom-root'));
+    $('dom-symbol').onchange = function () { S().lastSymbol = this.value; Store.save(); openDom(); };
+    $('dom-ex').onclick = function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      S().chartExchange = b.dataset.v; Store.save(); openDom();
+    };
+  }
+
+  // 訂單流、掛單簿、合約資料都跟著「目前看的幣」跑（自選清單最上面那個或最後打開的那個）
+  function startFlowForCurrent() {
+    if (!pairs().length) return;
+    var o = chartOpts();
+    Flow.setPair(o.base, o.quote);
+    Book.setPair(o.base, o.quote);
+    Futures.setPair(o.base, o.quote);
   }
 
   /* ---------- 帳戶 ---------- */
@@ -382,6 +500,15 @@
   function renderSettings() {
     $('set-color').value = S().colorMode;
     S().maPeriods.forEach(function (p, i) { $('set-ma' + i).value = p; });
+    var f = S().flow;
+    $('set-fp').value = f.fpMode;
+    $('set-imb').value = f.imbalance;
+    $('set-big').value = f.bigMin || 0;
+    $('set-vp').value = f.vpMode;
+    $('set-va').value = f.vaPct;
+    $('set-heat').value = String(f.heatGain);
+    if (!$('set-heat').value) $('set-heat').value = '1';
+    renderAlertSettings();
     renderKeyForms();
     renderAuth();
     var supa = Store.getSupa();
@@ -390,6 +517,12 @@
     if (!Sync.configured()) $('supa-details').open = true;
     $('about').textContent = '版本 ' + APP_VERSION + '　資料格式 v' + Store.SCHEMA_VERSION + '　' +
       (navigator.standalone || matchMedia('(display-mode: standalone)').matches ? '已從主畫面開啟' : '目前在瀏覽器中開啟');
+  }
+
+  function renderAlertSettings() {
+    var root = $('alerts-settings');
+    root.innerHTML = Alerts.settingsHtml();
+    Alerts.bindSettings(root, renderAlertSettings);
   }
 
   function renderKeyForms() {
@@ -511,6 +644,20 @@
         this.value = n; S().maPeriods[i] = n; Store.save();
       };
     });
+    var flowNum = function (id, key, lo, hi, def) {
+      $(id).onchange = function () {
+        var v = parseFloat(this.value);
+        if (!isFinite(v)) v = def;
+        v = Math.max(lo, Math.min(hi, v));
+        this.value = v; S().flow[key] = v; Store.save();
+      };
+    };
+    flowNum('set-imb', 'imbalance', 1.5, 10, 3);
+    flowNum('set-big', 'bigMin', 0, 1e12, 0);
+    flowNum('set-va', 'vaPct', 50, 95, 70);
+    $('set-fp').onchange = function () { S().flow.fpMode = this.value; Store.save(); };
+    $('set-vp').onchange = function () { S().flow.vpMode = this.value; Store.save(); };
+    $('set-heat').onchange = function () { S().flow.heatGain = +this.value; Store.save(); };
     $('btn-export').onclick = function () {
       var d = new Date();
       var name = 'crypto-pwa-backup-' + d.getFullYear() + ('0' + (d.getMonth() + 1)).slice(-2) + ('0' + d.getDate()).slice(-2) + '.json';
@@ -563,7 +710,10 @@
       renderWatchlist();
       startFeed();
       if (current === 'chart') renderChartControls();
+      if (current === 'dom') renderDomControls();
+      startFlowForCurrent();
     }
+    if (current === 'chart') ChartView.refreshAlertLines();
     applyColorMode();
   });
 
@@ -598,7 +748,14 @@
     document.querySelectorAll('#tabbar button').forEach(function (b) { b.onclick = function () { go(b.dataset.view); }; });
     setupWatch();
     setupChart();
+    setupDom();
     setupSettings();
+    $('sheet-close').onclick = closeSheet;
+    $('sheet').addEventListener('click', function (e) { if (e.target === $('sheet')) closeSheet(); });
+    Flow.onTrade(function (tr) { var st = Flow.state; if (st) Alerts.onTrade(st.pair, tr); });
+    Futures.onLiq(function (l) { Alerts.onLiq(l.pair, l); });
+    Alerts.onFire(function () { if (current === 'chart') ChartView.refreshAlertLines(); });
+    startFlowForCurrent();
     Ex.onStatus(renderExStatus);
     renderExStatus();
     lastListKey = JSON.stringify(pairs());
@@ -612,6 +769,6 @@
     window.addEventListener('offline', function () { toast('目前離線，顯示的是最後收到的報價'); });
   }
 
-  window.App = { version: APP_VERSION, tickers: tickers, go: go };
+  window.App = { version: APP_VERSION, tickers: tickers, go: go, toast: toast, confirm: confirmBox, sheet: sheet, closeSheet: closeSheet };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

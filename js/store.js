@@ -10,7 +10,7 @@
   var DATA_KEY = 'cpwa:data';
   var KEYS_KEY = 'cpwa:exkeys';
   var SUPA_KEY = 'cpwa:supabase';
-  var SCHEMA_VERSION = 1;
+  var SCHEMA_VERSION = 2;
 
   function defaultData() {
     return {
@@ -25,10 +25,28 @@
         colorMode: 'bw',          // bw 黑白 / gr 綠漲紅跌 / rg 紅漲綠跌
         chartExchange: 'combined',// combined / binance / okx / bybit
         timeframe: '15m',
-        indicators: { ma: true, volume: true, rsi: false, macd: false },
+        indicators: {
+          ma: true, volume: true, rsi: false, macd: false,
+          // 2.0 新增：訂單流與合約資料
+          footprint: false, delta: false, cvd: false, vprofile: false,
+          heatmap: false, bubbles: false, liq: false, oi: false
+        },
         maPeriods: [7, 25, 99],
-        lastSymbol: 'BTC/USDT'
-      }
+        lastSymbol: 'BTC/USDT',
+        flow: {
+          fpMode: 'bidask',   // 足跡格子顯示：bidask 主動賣×主動買 / delta / volume
+          imbalance: 3,       // 失衡倍數
+          bigMin: 0,          // 大單門檻（計價幣金額），0 = 自動
+          vpMode: 'visible',  // 成交量分佈：visible 畫面範圍 / session 今天
+          vaPct: 70,          // 價值區百分比
+          heatGain: 1,        // 熱力圖亮度
+          tapeMin: 0,         // 逐筆成交最小金額
+          domStep: 0          // 盤口格距倍數，0 = 自動
+        },
+        alertSound: true
+      },
+      alerts: [],     // 價格、大單、爆倉警報
+      drawings: {}    // 畫線，依交易對分開存：{ 'BTC/USDT': [...] }
     };
   }
 
@@ -44,6 +62,13 @@
         settings: Object.assign({}, def.settings, d.settings || {})
       };
       return out;
+    },
+    // 1 -> 2：加入警報、畫線、訂單流設定（原本的清單和設定原封不動）
+    1: function (d) {
+      d.schemaVersion = 2;
+      if (!Array.isArray(d.alerts)) d.alerts = [];
+      if (!d.drawings || typeof d.drawings !== 'object') d.drawings = {};
+      return d;
     }
   };
 
@@ -69,8 +94,48 @@
     d.settings.indicators = Object.assign({}, def.settings.indicators, d.settings.indicators || {});
     if (!Array.isArray(d.settings.maPeriods) || !d.settings.maPeriods.length) d.settings.maPeriods = def.settings.maPeriods.slice();
     d.settings.maPeriods = d.settings.maPeriods.map(function (n) { return Math.max(1, Math.min(500, parseInt(n, 10) || 1)); }).slice(0, 3);
+    d.settings.flow = Object.assign({}, def.settings.flow, d.settings.flow || {});
+    if (typeof d.settings.alertSound !== 'boolean') d.settings.alertSound = true;
+    d.alerts = sanitizeAlerts(d.alerts);
+    d.drawings = sanitizeDrawings(d.drawings);
     if (typeof d.updatedAt !== 'number') d.updatedAt = 0;
     return d;
+  }
+
+  function sanitizeAlerts(list) {
+    if (!Array.isArray(list)) return [];
+    var seen = {};
+    return list.filter(function (a) {
+      if (!a || typeof a !== 'object' || !a.id || seen[a.id]) return false;
+      if (['price', 'big', 'liq'].indexOf(a.kind) < 0) return false;
+      if (!(+a.value > 0)) return false;
+      seen[a.id] = true;
+      return true;
+    }).slice(0, 200);
+  }
+  var DRAW_TYPES = ['hline', 'trend', 'ray', 'rect', 'fib'];
+  function sanitizeDrawings(obj) {
+    var out = {};
+    if (!obj || typeof obj !== 'object') return out;
+    Object.keys(obj).forEach(function (k) {
+      if (!Array.isArray(obj[k])) return;
+      var arr = obj[k].filter(function (d) {
+        return d && d.id && DRAW_TYPES.indexOf(d.type) >= 0 && d.a && isFinite(d.a.t) && isFinite(d.a.p) &&
+          (d.type === 'hline' || (d.b && isFinite(d.b.t) && isFinite(d.b.p)));
+      }).slice(0, 300);
+      if (arr.length) out[k] = arr;
+    });
+    return out;
+  }
+  function mergeById(a, b) {
+    var seen = {}, out = [];
+    a.concat(b).forEach(function (x) { if (x && x.id && !seen[x.id]) { seen[x.id] = true; out.push(x); } });
+    return out;
+  }
+  function mergeDrawings(a, b) {
+    var out = {};
+    Object.keys(a).concat(Object.keys(b)).forEach(function (k) { out[k] = mergeById(a[k] || [], b[k] || []); });
+    return out;
   }
 
   function sanitizeWatchlist(list) {
@@ -132,7 +197,9 @@
       exportedAt: new Date().toISOString(),
       schemaVersion: data.schemaVersion,
       watchlist: JSON.parse(JSON.stringify(data.watchlist)),
-      settings: JSON.parse(JSON.stringify(data.settings))
+      settings: JSON.parse(JSON.stringify(data.settings)),
+      alerts: JSON.parse(JSON.stringify(data.alerts)),
+      drawings: JSON.parse(JSON.stringify(data.drawings))
       // 注意：交易所金鑰與 Supabase 設定刻意不放進備份
     };
   }
@@ -145,15 +212,21 @@
     var incoming = migrate({
       schemaVersion: typeof obj.schemaVersion === 'number' ? obj.schemaVersion : 0,
       watchlist: obj.watchlist,
-      settings: obj.settings || {}
+      settings: obj.settings || {},
+      alerts: obj.alerts || [],
+      drawings: obj.drawings || {}
     });
     // 匯入前，先把現在的資料另存一份，萬一要找回
     safeSet(DATA_KEY + ':before-import', JSON.stringify(data));
     if (mode === 'replace') {
       data.watchlist = incoming.watchlist;
       data.settings = incoming.settings;
+      data.alerts = incoming.alerts;
+      data.drawings = incoming.drawings;
     } else {
       data.watchlist = sanitizeWatchlist(data.watchlist.concat(incoming.watchlist));
+      data.alerts = sanitizeAlerts(mergeById(data.alerts, incoming.alerts));
+      data.drawings = sanitizeDrawings(mergeDrawings(data.drawings, incoming.drawings));
     }
     save();
     return { count: incoming.watchlist.length };
@@ -189,6 +262,8 @@
     onChange: function (fn) { listeners.push(fn); },
     migrate: migrate,
     sanitizeWatchlist: sanitizeWatchlist,
+    sanitizeAlerts: sanitizeAlerts,
+    sanitizeDrawings: sanitizeDrawings,
     exportBackup: exportBackup,
     importBackup: importBackup,
     getKeys: getKeys,
@@ -200,20 +275,26 @@
     // merge=false（之後的同步）：雲端比較新才採用雲端，採用前先把本機資料另存一份。
     applyRemote: function (remote, merge) {
       var r = migrate(JSON.parse(JSON.stringify(remote)));
-      var before = JSON.stringify({ w: data.watchlist, s: data.settings });
+      var snap = function () { return JSON.stringify({ w: data.watchlist, s: data.settings, a: data.alerts, d: data.drawings }); };
+      var before = snap();
       var remoteNewer = (r.updatedAt || 0) > (data.updatedAt || 0);
+      // 舊版 App 上傳的雲端資料沒有警報和畫線，這時保留本機的，不要清掉
+      var remoteHasExtra = remote && (Array.isArray(remote.alerts) || (remote.drawings && typeof remote.drawings === 'object'));
       if (merge) {
         data.watchlist = sanitizeWatchlist(data.watchlist.concat(r.watchlist));
+        data.alerts = sanitizeAlerts(mergeById(data.alerts, r.alerts));
+        data.drawings = sanitizeDrawings(mergeDrawings(data.drawings, r.drawings));
         if (remoteNewer) data.settings = r.settings;
       } else if (remoteNewer) {
         safeSet(DATA_KEY + ':before-sync', JSON.stringify(data));
         data.watchlist = r.watchlist;
         data.settings = r.settings;
+        if (remoteHasExtra) { data.alerts = r.alerts; data.drawings = r.drawings; }
       } else {
         return false;
       }
       data.updatedAt = Math.max(r.updatedAt || 0, data.updatedAt || 0);
-      var changed = before !== JSON.stringify({ w: data.watchlist, s: data.settings });
+      var changed = before !== snap();
       save({ keepTime: true, fromRemote: true });
       return changed;
     }
