@@ -20,7 +20,7 @@
   var EXN = { binance: '幣安', okx: 'OKX', bybit: 'Bybit' };
   var EXC = { binance: '#e9b43c', okx: '#8c9bff', bybit: '#35c2b0' };
   var LEVC = { 5: '#5b8def', 10: '#3fb6d8', 20: '#4cc38a', 25: '#4cc38a', 50: '#e9b43c', 75: '#f08a4b', 100: '#ef5b6b' };
-  var RED = '#ef454a', GREEN = '#20b26c', GRAY = '#858b97', ACC = '#ff8a3d';
+  var RED = '#ef454a', GREEN = '#20b26c', GRAY = '#858b97', ACC = '#6cc8ff';
   var DEFAULT_COINS = ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'ADA', 'SUI', 'LINK', 'AVAX', 'LTC', 'TRX', 'DOT', 'PEPE', 'NEAR'];
 
   // n：總共抓幾根（含前面的暖機段），warm：暖機根數（只用來累積倉位，不畫出來）
@@ -106,13 +106,13 @@
   function lw(el, opt) {
     var ch = LWC.createChart(el, Object.assign({
       autoSize: true,
-      layout: { background: { type: 'solid', color: '#14161b' }, textColor: '#a9aeb8', fontSize: 11, attributionLogo: false,
-        panes: { separatorColor: '#23262d', separatorHoverColor: '#3a3f48', enableResize: false } },
+      layout: { background: { type: 'solid', color: '#0f1a2a' }, textColor: '#9fb2c9', fontSize: 11, attributionLogo: false,
+        panes: { separatorColor: '#1a2a42', separatorHoverColor: '#2c4466', enableResize: false } },
       grid: { vertLines: { color: '#1a1d23' }, horzLines: { color: '#1a1d23' } },
-      rightPriceScale: { borderColor: '#23262d' },
-      leftPriceScale: { borderColor: '#23262d', visible: false },
-      timeScale: { borderColor: '#23262d', timeVisible: true, secondsVisible: false, rightOffset: 2 },
-      crosshair: { mode: 0, vertLine: { color: '#6b7280', labelBackgroundColor: '#2a2e36' }, horzLine: { color: '#6b7280', labelBackgroundColor: '#2a2e36' } },
+      rightPriceScale: { borderColor: '#1a2a42' },
+      leftPriceScale: { borderColor: '#1a2a42', visible: false },
+      timeScale: { borderColor: '#1a2a42', timeVisible: true, secondsVisible: false, rightOffset: 2 },
+      crosshair: { mode: 0, vertLine: { color: '#6b7280', labelBackgroundColor: '#1e3150' }, horzLine: { color: '#6b7280', labelBackgroundColor: '#1e3150' } },
       handleScroll: { vertTouchDrag: false },
       localization: { locale: 'zh-TW' }
     }, opt || {}));
@@ -199,7 +199,7 @@
         if (v.label) {
           var tw = c.measureText(v.label).width + 8, lx = Math.min(Math.max(L, x - tw / 2), L + g.pw - tw);
           c.fillStyle = v.c; c.fillRect(lx, T - 11, tw, 13);
-          c.fillStyle = '#0b0c0f'; c.fillText(v.label, lx + 4, T - 1);
+          c.fillStyle = '#070d16'; c.fillText(v.label, lx + 4, T - 1);
         }
       });
       // 下方刻度
@@ -442,7 +442,7 @@
       var zh = { 'Extreme Fear': '極度恐懼', 'Fear': '恐懼', 'Neutral': '中性', 'Greed': '貪婪', 'Extreme Greed': '極度貪婪' }[last.label] || last.label;
       var col = last.v < 25 ? RED : last.v < 45 ? '#f08a4b' : last.v < 55 ? GRAY : last.v < 75 ? '#8fd16a' : GREEN;
       var yest = rows[rows.length - 2], week = rows[rows.length - 8], month = rows[rows.length - 31];
-      $('ov-fng').innerHTML = '<div class="dv-fng-main"><div class="dv-gauge"><svg viewBox="0 0 120 66"><path d="M10 60 A50 50 0 0 1 110 60" fill="none" stroke="#262a32" stroke-width="10" stroke-linecap="round"/>' +
+      $('ov-fng').innerHTML = '<div class="dv-fng-main"><div class="dv-gauge"><svg viewBox="0 0 120 66"><path d="M10 60 A50 50 0 0 1 110 60" fill="none" stroke="#1e3150" stroke-width="10" stroke-linecap="round"/>' +
         '<path d="M10 60 A50 50 0 0 1 110 60" fill="none" stroke="' + col + '" stroke-width="10" stroke-linecap="round" stroke-dasharray="' + (last.v / 100 * 157).toFixed(1) + ' 200"/></svg>' +
         '<div class="dv-gv" style="color:' + col + '">' + last.v + '</div></div><div class="dv-fng-txt"><b style="color:' + col + '">' + esc(zh) + '</b>' +
         '<span>昨天 ' + (yest ? yest.v : '—') + '　上週 ' + (week ? week.v : '—') + '　上月 ' + (month ? month.v : '—') + '</span></div></div>';
@@ -484,7 +484,7 @@
       st.timers.push(setInterval(paint, 1000));
     });
     // 歷史
-    var chart = lw($('fd-chart'), { rightPriceScale: { borderColor: '#23262d', scaleMargins: { top: 0.1, bottom: 0.1 } } });
+    var chart = lw($('fd-chart'), { rightPriceScale: { borderColor: '#1a2a42', scaleMargins: { top: 0.1, bottom: 0.1 } } });
     Promise.all(EXS.map(function (e) { return D.fundingHist(e, ui.coin).catch(function () { return null; }); })).then(function (hs) {
       if (!alive(g)) return;
       var acc = [];
@@ -585,7 +585,7 @@
         series[e] = al.map(function (v, i) { return v > 0 ? v * c[i].close : null; });
         used.push(e);
       });
-      var chart = lw($('oi-chart'), { leftPriceScale: { visible: true, borderColor: '#23262d', scaleMargins: { top: 0.08, bottom: 0.08 } }, rightPriceScale: { borderColor: '#23262d', scaleMargins: { top: 0.08, bottom: 0.02 } } });
+      var chart = lw($('oi-chart'), { leftPriceScale: { visible: true, borderColor: '#1a2a42', scaleMargins: { top: 0.08, bottom: 0.08 } }, rightPriceScale: { borderColor: '#1a2a42', scaleMargins: { top: 0.08, bottom: 0.02 } } });
       // 由上往下疊：第一層＝全部加總，第二層＝少一家…
       for (var k = used.length; k >= 1; k--) {
         var part = used.slice(0, k), top = used[k - 1];
@@ -634,7 +634,7 @@
         var last = h[h.length - 1], lp = last.long * 100;
         return card(EXN[e], last.ratio.toFixed(2), '<div class="dv-lsbar"><span style="width:' + lp.toFixed(1) + '%"></span></div>多 ' + lp.toFixed(1) + '%　空 ' + (100 - lp).toFixed(1) + '%');
       }).join('') + '</div>';
-      var chart = lw($('ls-chart'), { leftPriceScale: { visible: !!cd, borderColor: '#23262d' } });
+      var chart = lw($('ls-chart'), { leftPriceScale: { visible: !!cd, borderColor: '#1a2a42' } });
       exs.forEach(function (e, i) {
         var h = hs[i]; if (!Array.isArray(h) || !h.length) return;
         var s = chart.addSeries(LWC.LineSeries, { color: EXC[e], lineWidth: 2, priceFormat: pf(3), priceLineVisible: false });
@@ -998,7 +998,7 @@
       var img = heatImage(mat, res.n, res.bins, vmax);
       var c = res.dd.candles.slice(res.warm || 0);
       var prec = precFor(c[c.length - 1].close);
-      var chart = lw(el, { layout: { background: { type: 'solid', color: '#0d0e12' }, textColor: '#a9aeb8', fontSize: 11, attributionLogo: false }, grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(255,255,255,0.04)' } } });
+      var chart = lw(el, { layout: { background: { type: 'solid', color: '#0d0e12' }, textColor: '#9fb2c9', fontSize: 11, attributionLogo: false }, grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(255,255,255,0.04)' } } });
       var s = chart.addSeries(LWC.CandlestickSeries, { upColor: '#e8eaee', downColor: '#5b616c', borderUpColor: '#e8eaee', borderDownColor: '#5b616c', wickUpColor: '#c9ccd2', wickDownColor: '#5b616c', priceFormat: pf(prec) });
       s.setData(c.map(function (k) { return { time: k.time + TZ, open: k.open, high: k.high, low: k.low, close: k.close }; }));
       var hs = { img: img, chart: chart, series: s, n: res.n, lo: res.lo, hi: res.hi };

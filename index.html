@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0c0f">
+  <meta name="theme-color" content="#070d16">
   <meta name="color-scheme" content="dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -17,8 +17,9 @@
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
+  <canvas id="snow" class="snow hidden" aria-hidden="true"></canvas>
   <header class="topbar">
-    <div class="brand"><svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="lg-c" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb85c"/><stop offset="1" stop-color="#ff6228"/></linearGradient></defs><circle cx="50" cy="52" r="37" fill="url(#lg-c)"/><polygon points="66.2,18.7 71.1,9.8 80.3,6.1 84.7,8.3 80.3,14.2 72.2,17.9" fill="#2ec478"/><path d="M63.5 63.3A17.6 17.6 0 1 1 63.5 40.7" fill="none" stroke="#14100c" stroke-width="6.3" stroke-linecap="round"/><rect x="44.8" y="54.2" width="4.1" height="6.7" rx="1.4" fill="#14100c"/><rect x="51.1" y="49.8" width="4.1" height="11.1" rx="1.4" fill="#14100c"/><rect x="57.4" y="44.6" width="4.1" height="16.3" rx="1.4" fill="#14100c"/></svg><h1 id="title">Clementia</h1></div>
+    <div class="brand"><img class="logo" src="icons/logo.svg" alt="" width="26" height="26"><h1 id="title">Clementia</h1></div>
     <div class="topbar-actions">
       <span id="net-dot" class="net-dot" title="連線狀態"></span>
       <button id="btn-edit" class="txt-btn" type="button">編輯</button>
@@ -68,98 +69,135 @@
 
     <!-- K 線圖 -->
     <section id="view-chart" class="view" aria-label="K 線圖">
-      <div class="chart-controls">
-        <div class="row">
-          <select id="chart-symbol" class="symbol-select" aria-label="幣種"></select>
-          <div class="seg" id="seg-ex" role="group" aria-label="交易所">
-            <button type="button" data-v="combined">合併</button>
-            <button type="button" data-v="binance">幣安</button>
-            <button type="button" data-v="okx">OKX</button>
-            <button type="button" data-v="bybit">Bybit</button>
+      <!-- 3.3：上方一條細工具列（像 TradingView 手機版）：幣種、常用週期、指標、更多 -->
+      <div class="cbar" id="cbar">
+        <select id="chart-symbol" class="symbol-select" aria-label="幣種"></select>
+        <div class="cbar-tf" id="cbar-tf" role="group" aria-label="常用週期"></div>
+        <button type="button" class="cb-btn" id="cb-tfall" aria-label="全部週期"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <button type="button" class="cb-btn txt" id="cb-studies" aria-label="指標庫"><i>ƒx</i><span id="cb-studies-n"></span></button>
+        <button type="button" class="cb-btn" id="cb-more" aria-label="更多圖表設定" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
+      </div>
+      <div class="chart-stage" id="chart-stage">
+        <div class="chart-wrap grid lay-1" id="chart-grid">
+          <div class="chart-cell" data-slot="0">
+            <div id="chart" class="chart"></div>
+            <div id="chart-legend" class="chart-legend"></div>
           </div>
         </div>
-        <div class="row scroll">
-          <div class="seg" id="seg-tf" role="group" aria-label="週期">
-            <button type="button" data-v="1s">1秒</button>
-            <button type="button" data-v="5s">5秒</button>
-            <button type="button" data-v="15s">15秒</button>
-            <button type="button" data-v="30s">30秒</button>
-            <button type="button" data-v="1m">1分</button>
-            <button type="button" data-v="3m">3分</button>
-            <button type="button" data-v="5m">5分</button>
-            <button type="button" data-v="15m">15分</button>
-            <button type="button" data-v="30m">30分</button>
-            <button type="button" data-v="1h">1時</button>
-            <button type="button" data-v="2h">2時</button>
-            <button type="button" data-v="4h">4時</button>
-            <button type="button" data-v="12h">12時</button>
-            <button type="button" data-v="1d">日</button>
-            <button type="button" data-v="1w">週</button>
+
+        <!-- 「更多」下拉面板：蓋在圖表上方，點外面就收起 -->
+        <div class="chart-menu hidden" id="chart-menu">
+          <div class="cm-row"><span class="cm-label">交易所</span>
+            <div class="seg" id="seg-ex" role="group" aria-label="交易所">
+              <button type="button" data-v="combined">合併</button>
+              <button type="button" data-v="binance">幣安</button>
+              <button type="button" data-v="okx">OKX</button>
+              <button type="button" data-v="bybit">Bybit</button>
+            </div>
+          </div>
+          <div class="cm-row"><span class="cm-label">週期</span>
+            <div class="seg wrap" id="seg-tf" role="group" aria-label="週期">
+              <button type="button" data-v="1s">1秒</button>
+              <button type="button" data-v="5s">5秒</button>
+              <button type="button" data-v="15s">15秒</button>
+              <button type="button" data-v="30s">30秒</button>
+              <button type="button" data-v="1m">1分</button>
+              <button type="button" data-v="3m">3分</button>
+              <button type="button" data-v="5m">5分</button>
+              <button type="button" data-v="15m">15分</button>
+              <button type="button" data-v="30m">30分</button>
+              <button type="button" data-v="1h">1時</button>
+              <button type="button" data-v="2h">2時</button>
+              <button type="button" data-v="4h">4時</button>
+              <button type="button" data-v="12h">12時</button>
+              <button type="button" data-v="1d">日</button>
+              <button type="button" data-v="1w">週</button>
+            </div>
+          </div>
+          <p class="cm-tip">長按週期，可以釘到上方工具列（最多 6 個）。</p>
+          <div class="cm-row"><span class="cm-label">圖表</span>
+            <div class="seg wrap" id="seg-more" role="group" aria-label="圖表設定">
+              <button type="button" data-v="studies">指標庫</button>
+              <button type="button" data-v="type">K線種類</button>
+              <button type="button" data-v="scale">座標</button>
+              <button type="button" data-v="layout">多圖</button>
+              <button type="button" data-v="compare">比較</button>
+              <button type="button" data-v="export">匯出</button>
+            </div>
+          </div>
+          <div class="cm-row"><span class="cm-label">工具</span>
+            <div class="seg wrap" id="seg-tools" role="group" aria-label="工具">
+              <button type="button" data-v="draw">畫線</button>
+              <button type="button" data-v="alert">警報</button>
+              <button type="button" data-v="replay">回放</button>
+              <button type="button" data-v="addlist">加入清單</button>
+            </div>
+          </div>
+          <div class="cm-row"><span class="cm-label">指標</span>
+            <div class="seg toggles wrap" id="seg-ind" role="group" aria-label="指標">
+              <button type="button" data-v="ma">MA</button>
+              <button type="button" data-v="volume">量</button>
+              <button type="button" data-v="rsi">RSI</button>
+              <button type="button" data-v="macd">MACD</button>
+              <button type="button" data-v="footprint">足跡</button>
+              <button type="button" data-v="delta">Delta</button>
+              <button type="button" data-v="cvd">累積Δ</button>
+              <button type="button" data-v="vprofile">分佈</button>
+              <button type="button" data-v="heatmap">熱力</button>
+              <button type="button" data-v="bubbles">大單</button>
+              <button type="button" data-v="liq">爆倉</button>
+              <button type="button" data-v="oi">OI</button>
+            </div>
+          </div>
+          <button type="button" class="btn sm cm-close" id="cm-close">收起</button>
+        </div>
+
+        <!-- 左邊的畫線工具列：平常只有一顆筆的按鈕，點開才展開 -->
+        <div class="draw-rail" id="draw-rail">
+          <button type="button" class="rail-btn rail-toggle" id="rail-toggle" aria-label="畫線工具" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10z"/><path d="M14 7l3 3"/></svg></button>
+          <div class="rail-body" id="draw-bar">
+            <button type="button" class="rail-btn" id="rail-cursor" aria-label="選取（不畫線）"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l12 9-5.5 1.2L15 19l-2.4 1-2.6-5.7L6 18z"/></svg></button>
+            <div class="rail-tools" id="seg-draw" role="group" aria-label="常用畫線工具"></div>
+            <button type="button" class="rail-btn" id="btn-draw-all" aria-label="全部畫線工具"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg></button>
+            <span class="rail-sep"></span>
+            <label class="rail-btn color-pick" aria-label="畫線顏色"><input type="color" id="draw-color" value="#e8e8e8"></label>
+            <button type="button" class="rail-btn" id="btn-draw-magnet" aria-label="磁鐵"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v8a6 6 0 0 0 12 0V4"/><path d="M6 8h3M15 8h3"/><path d="M9 4v8a3 3 0 0 0 6 0V4"/></svg></button>
+            <button type="button" class="rail-btn" id="btn-draw-stay" aria-label="連續畫"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12a7 7 0 0 1 12-5l2 2"/><path d="M19 4v5h-5"/><path d="M19 12a7 7 0 0 1-12 5l-2-2"/><path d="M5 20v-5h5"/></svg></button>
+            <button type="button" class="rail-btn" id="btn-draw-undo" aria-label="復原"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+            <button type="button" class="rail-btn" id="btn-draw-objs" aria-label="物件清單"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.3"/><circle cx="4.5" cy="12" r="1.3"/><circle cx="4.5" cy="18" r="1.3"/></svg></button>
+            <button type="button" class="rail-btn" id="btn-draw-hide" aria-label="隱藏畫線"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+            <button type="button" class="rail-btn danger" id="btn-draw-clear" aria-label="全部清除"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/></svg></button>
+            <button type="button" class="rail-btn" id="btn-draw-done" aria-label="收起畫線工具"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
           </div>
         </div>
-        <div class="row scroll">
-          <div class="seg" id="seg-more" role="group" aria-label="圖表設定">
-            <button type="button" data-v="studies">指標庫</button>
-            <button type="button" data-v="type">K線種類</button>
-            <button type="button" data-v="scale">座標</button>
-            <button type="button" data-v="layout">多圖</button>
-            <button type="button" data-v="compare">比較</button>
-            <button type="button" data-v="export">匯出</button>
-          </div>
-          <div class="seg" id="seg-tools" role="group" aria-label="工具">
-            <button type="button" data-v="draw">畫線</button>
-            <button type="button" data-v="alert">警報</button>
-            <button type="button" data-v="replay">回放</button>
-            <button type="button" data-v="addlist">加入清單</button>
-          </div>
-        </div>
-        <div class="row scroll">
-          <div class="seg toggles" id="seg-ind" role="group" aria-label="指標">
-            <button type="button" data-v="ma">MA</button>
-            <button type="button" data-v="volume">量</button>
-            <button type="button" data-v="rsi">RSI</button>
-            <button type="button" data-v="macd">MACD</button>
-            <button type="button" data-v="footprint">足跡</button>
-            <button type="button" data-v="delta">Delta</button>
-            <button type="button" data-v="cvd">累積Δ</button>
-            <button type="button" data-v="vprofile">分佈</button>
-            <button type="button" data-v="heatmap">熱力</button>
-            <button type="button" data-v="bubbles">大單</button>
-            <button type="button" data-v="liq">爆倉</button>
-            <button type="button" data-v="oi">OI</button>
-          </div>
-        </div>
-        <div class="row scroll tool-bar hidden" id="draw-bar">
-          <button type="button" class="btn sm primary" id="btn-draw-all">全部工具</button>
-          <div class="seg" id="seg-draw" role="group" aria-label="常用畫線工具"></div>
-          <button type="button" class="btn sm primary hidden" id="btn-draw-finish">完成這條線</button>
-          <label class="color-pick" aria-label="畫線顏色"><input type="color" id="draw-color" value="#e8e8e8"></label>
-          <button type="button" class="btn sm" id="btn-draw-magnet">磁鐵</button>
-          <button type="button" class="btn sm" id="btn-draw-stay">連續畫</button>
-          <button type="button" class="btn sm" id="btn-draw-undo">復原</button>
-          <button type="button" class="btn sm" id="btn-draw-objs">物件清單</button>
-          <button type="button" class="btn sm" id="btn-draw-hide">隱藏畫線</button>
-          <button type="button" class="btn sm danger" id="btn-draw-clear">全部清除</button>
-          <button type="button" class="btn sm" id="btn-draw-done">完成</button>
-        </div>
-        <div class="row scroll tool-bar hidden" id="draw-edit">
-          <span class="de-name" id="de-name"></span>
-          <label class="color-pick" aria-label="這條線的顏色"><input type="color" id="de-color" value="#e8e8e8"></label>
-          <select id="de-w" aria-label="粗細"><option value="1">細</option><option value="1.5">一般</option><option value="2.5">粗</option><option value="4">很粗</option></select>
-          <select id="de-dash" aria-label="線型"><option value="s">實線</option><option value="d">虛線</option><option value="o">點線</option></select>
-          <select id="de-fill" aria-label="填色"><option value="">預設填色</option><option value="0">不填色</option><option value="0.1">淡</option><option value="0.25">中</option><option value="0.45">深</option></select>
-          <select id="de-ext" aria-label="延伸"><option value="n">不延伸</option><option value="r">往右延伸</option><option value="l">往左延伸</option><option value="b">兩邊延伸</option></select>
-          <select id="de-size" aria-label="字的大小"><option value="10">小字</option><option value="13">中字</option><option value="16">大字</option><option value="24">特大</option><option value="36">超大</option></select>
-          <button type="button" class="btn sm" id="de-text">改文字</button>
-          <button type="button" class="btn sm" id="de-lv">改比例</button>
-          <button type="button" class="btn sm" id="de-lock">鎖定</button>
-          <button type="button" class="btn sm" id="de-hide">隱藏</button>
-          <button type="button" class="btn sm" id="de-dup">複製</button>
-          <button type="button" class="btn sm danger" id="de-del">刪除</button>
-          <button type="button" class="btn sm" id="de-close">取消選取</button>
-        </div>
+
         <div class="draw-hint hidden" id="draw-hint"></div>
-        <div class="row scroll tool-bar hidden" id="replay-bar">
+        <button type="button" class="float-btn primary hidden" id="btn-draw-finish">完成這條線</button>
+
+        <!-- 選取一條線後，下方出現的小編輯列 -->
+        <div class="draw-edit hidden" id="draw-edit">
+          <div class="de-main">
+            <span class="de-name" id="de-name"></span>
+            <label class="de-ico color-pick" aria-label="這條線的顏色"><input type="color" id="de-color" value="#e8e8e8"></label>
+            <select id="de-w" aria-label="粗細"><option value="1">細</option><option value="1.5">一般</option><option value="2.5">粗</option><option value="4">很粗</option></select>
+            <button type="button" class="de-ico" id="de-lock" aria-label="鎖定"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button>
+            <button type="button" class="de-ico danger" id="de-del" aria-label="刪除"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/></svg></button>
+            <button type="button" class="de-ico" id="de-more" aria-label="更多設定" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button>
+            <button type="button" class="de-ico" id="de-close" aria-label="取消選取"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+          </div>
+          <div class="de-extra hidden" id="de-extra">
+            <select id="de-dash" aria-label="線型"><option value="s">實線</option><option value="d">虛線</option><option value="o">點線</option></select>
+            <select id="de-fill" aria-label="填色"><option value="">預設填色</option><option value="0">不填色</option><option value="0.1">淡</option><option value="0.25">中</option><option value="0.45">深</option></select>
+            <select id="de-ext" aria-label="延伸"><option value="n">不延伸</option><option value="r">往右延伸</option><option value="l">往左延伸</option><option value="b">兩邊延伸</option></select>
+            <select id="de-size" aria-label="字的大小"><option value="10">小字</option><option value="13">中字</option><option value="16">大字</option><option value="24">特大</option><option value="36">超大</option></select>
+            <button type="button" class="btn sm" id="de-text">改文字</button>
+            <button type="button" class="btn sm" id="de-lv">改比例</button>
+            <button type="button" class="btn sm" id="de-hide">隱藏</button>
+            <button type="button" class="btn sm" id="de-dup">複製</button>
+          </div>
+        </div>
+
+        <div class="replay-bar hidden" id="replay-bar">
           <span class="replay-label" id="replay-label">回放</span>
           <button type="button" class="btn sm" id="rp-back" aria-label="上一根">◀︎</button>
           <button type="button" class="btn sm primary" id="rp-play">播放</button>
@@ -170,16 +208,10 @@
             <button type="button" data-v="5">5x</button>
             <button type="button" data-v="10">10x</button>
           </div>
-          <button type="button" class="btn sm" id="rp-exit">結束回放</button>
+          <button type="button" class="btn sm" id="rp-exit">結束</button>
         </div>
       </div>
-      <div class="chart-wrap grid lay-1" id="chart-grid">
-        <div class="chart-cell" data-slot="0">
-          <div id="chart" class="chart"></div>
-          <div id="chart-legend" class="chart-legend"></div>
-        </div>
-      </div>
-      <div id="chart-note" class="chart-note"></div>
+      <div id="chart-note" class="chart-note" title="點一下展開說明"></div>
     </section>
 
     <!-- 盤口 -->
@@ -217,6 +249,7 @@
             <option value="rg">紅漲綠跌（台股習慣）</option>
           </select>
         </label>
+        <label class="check"><input type="checkbox" id="set-snow"> 雪花飄落（只在首頁、市場、帳戶、設定頁；圖表頁不會下）</label>
         <div class="field">均線週期
           <div class="inline3">
             <input id="set-ma0" type="number" inputmode="numeric" min="1" max="500">
@@ -355,6 +388,7 @@
   <script src="js/liqmodel.js"></script>
   <script src="js/deriv.js"></script>
   <script src="js/dataview.js"></script>
+  <script src="js/snow.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

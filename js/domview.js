@@ -164,7 +164,7 @@
         ctx.fillText(fmtQ(r.ask), xA + 4, y + rowH / 2);
       }
       var inSpread = r.price >= L.bestBid && r.price <= L.bestAsk;
-      ctx.fillStyle = inSpread ? '#262a32' : '#0f1115';
+      ctx.fillStyle = inSpread ? '#1e3150' : '#0a1322';
       ctx.fillRect(xP + 1, y + 1, colPrice - 2, rowH - 2);
       ctx.fillStyle = isAskSide ? c.askT : isBidSide ? c.bidT : '#ffffff';
       ctx.textAlign = 'center';

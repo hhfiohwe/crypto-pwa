@@ -82,29 +82,66 @@
   function closeSheet() { $('sheet').classList.add('hidden'); $('sheet-body').innerHTML = ''; }
 
   /* ---------- 分頁 ---------- */
+  // 3.3：換分頁時每一步分開保護。某一步在某台手機上出錯，也不會讓分頁列卡住
+  function safe(fn, what) {
+    try { fn(); } catch (e) { if (window.console) console.error('[go] ' + what, e); }
+  }
   function go(view) {
     if (!VIEWS[view]) return;
     var prev = current;
     current = view;
+    // iPhone：焦點留在被藏起來的輸入框或選單時，之後的點擊可能失效，先放掉焦點
+    safe(function () { var ae = document.activeElement; if (ae && ae !== document.body && ae.blur && !$('tabbar').contains(ae)) ae.blur(); }, 'blur');
     Object.keys(VIEWS).forEach(function (v) {
-      $('view-' + v).classList.toggle('active', v === view);
+      var el = $('view-' + v); if (el) el.classList.toggle('active', v === view);
     });
     document.querySelectorAll('#tabbar button').forEach(function (b) { b.classList.toggle('active', b.dataset.view === view); });
     $('title').textContent = VIEWS[view];
     $('btn-edit').classList.toggle('hidden', view !== 'watch' || watchMode !== 'list');
-    if (prev === 'chart' && view !== 'chart') { closeTools(); hideCharts(); }
-    if (prev === 'dom' && view !== 'dom') DomView.hide();
-    if (prev === 'data' && view !== 'data' && window.DataView) DataView.hide();
-    if (view === 'watch') { if (watchMode === 'screen') renderScreener(); else pairs().forEach(function (p) { updateRow(Ex.pairKey(p.base, p.quote)); }); }
-    if (view === 'chart') openChart();
-    if (view === 'dom') openDom();
-    if (view === 'data' && window.DataView) DataView.show($('view-data'));
-    if (view === 'account') renderAccounts();
-    if (view === 'settings') renderSettings();
-    if (view === 'home') renderHome();
     document.body.dataset.view = view;
     $('btn-settings').classList.toggle('on', view === 'settings');
+    resetDocScroll();
+    if (prev === 'chart' && view !== 'chart') { safe(closeTools, 'closeTools'); safe(hideCharts, 'hideCharts'); safe(closeChartMenu, 'closeChartMenu'); }
+    if (prev === 'dom' && view !== 'dom') safe(function () { DomView.hide(); }, 'dom.hide');
+    if (prev === 'data' && view !== 'data' && window.DataView) safe(function () { DataView.hide(); }, 'data.hide');
+    if (view === 'watch') safe(function () { if (watchMode === 'screen') renderScreener(); else pairs().forEach(function (p) { updateRow(Ex.pairKey(p.base, p.quote)); }); }, 'watch');
+    if (view === 'chart') safe(openChart, 'openChart');
+    if (view === 'dom') safe(openDom, 'openDom');
+    if (view === 'data' && window.DataView) safe(function () { DataView.show($('view-data')); }, 'data.show');
+    if (view === 'account') safe(renderAccounts, 'account');
+    if (view === 'settings') safe(renderSettings, 'settings');
+    if (view === 'home') safe(renderHome, 'home');
+    if (window.Snow) safe(function () { Snow.setView(view); }, 'snow');
     try { localStorage.setItem('cpwa:ui', JSON.stringify({ view: view })); } catch (e) {}
+  }
+  // iPhone：整頁被捲動過（例如鍵盤、選單收起後），固定在底部的分頁列點擊位置會跑掉。把整頁捲回最上面。
+  function resetDocScroll() {
+    try {
+      if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+      var se = document.scrollingElement || document.documentElement;
+      if (se && se.scrollTop) se.scrollTop = 0;
+      if (document.body.scrollTop) document.body.scrollTop = 0;
+    } catch (e) {}
+  }
+  // 分頁列：手指放開就切換，不等「點擊」事件（iPhone 上點擊事件有時會被圖表元件吃掉）
+  function setupTabbar() {
+    var bar = $('tabbar'), downAt = null, lastGo = 0;
+    var btnAt = function (e) { var b = e.target && e.target.closest ? e.target.closest('button[data-view]') : null; return b && bar.contains(b) ? b : null; };
+    bar.addEventListener('pointerdown', function (e) { var b = btnAt(e); downAt = b ? { b: b, x: e.clientX, y: e.clientY, id: e.pointerId } : null; }, true);
+    bar.addEventListener('pointercancel', function () { downAt = null; }, true);
+    bar.addEventListener('pointerup', function (e) {
+      var d = downAt; downAt = null;
+      if (!d || e.pointerType === 'mouse') return;
+      var b = btnAt(e);
+      if (b !== d.b || Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 24) return;
+      lastGo = Date.now();
+      go(b.dataset.view);
+    }, true);
+    document.querySelectorAll('#tabbar button').forEach(function (b) {
+      b.onclick = function () { if (Date.now() - lastGo < 700) return; go(b.dataset.view); };
+    });
+    window.addEventListener('focusout', function () { setTimeout(resetDocScroll, 120); });
+    window.addEventListener('orientationchange', function () { setTimeout(resetDocScroll, 300); });
   }
 
   /* ---------- 自選清單（3.0：可以有好幾份清單） ---------- */
@@ -648,6 +685,66 @@
       b.classList.toggle('on', !!v);
       if (b.dataset.v === 'studies') b.textContent = '指標庫' + (v ? ' ' + v : '');
     });
+    renderQuickTf(o.tf);
+    $('cb-studies-n').textContent = S().studies.length ? String(S().studies.length) : '';
+    $('cb-studies').classList.toggle('on', S().studies.length > 0);
+    renderToolState();
+  }
+  // 上方工具列的常用週期（長按「更多」裡的週期可以釘上來）
+  var TF_FAV_DEF = ['15m', '1h', '4h', '1d'];
+  function tfName(tf) { var b = document.querySelector('#seg-tf button[data-v="' + tf + '"]'); return b ? b.textContent : tf; }
+  function renderQuickTf(cur) {
+    var favs = favList('tfFav', TF_FAV_DEF).filter(function (tf) { return Ex.TF[tf]; }).slice(0, 6);
+    var ids = favs.slice();
+    if (cur && ids.indexOf(cur) < 0) ids.push(cur);
+    $('cbar-tf').innerHTML = ids.map(function (tf) {
+      return '<button type="button" data-v="' + tf + '" class="' + (tf === cur ? 'on' : '') + (favs.indexOf(tf) < 0 ? ' tmp' : '') + '">' + esc(tfName(tf)) + '</button>';
+    }).join('');
+  }
+  function openChartMenu() { $('chart-menu').classList.remove('hidden'); $('cb-more').classList.add('on'); $('cb-more').setAttribute('aria-expanded', 'true'); }
+  function closeChartMenu() { $('chart-menu').classList.add('hidden'); $('cb-more').classList.remove('on'); $('cb-more').setAttribute('aria-expanded', 'false'); }
+  function setupChartBar() {
+    $('cbar-tf').onclick = function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      var t = document.querySelector('#seg-tf button[data-v="' + b.dataset.v + '"]');
+      if (t) t.click();
+    };
+    $('cb-tfall').onclick = function () { openChartMenu(); var r = $('seg-tf'); if (r && r.scrollIntoView) { try { r.scrollIntoView({ block: 'nearest' }); } catch (e) {} } };
+    $('cb-studies').onclick = function () { closeChartMenu(); openStudies(); };
+    $('cb-more').onclick = function () { if ($('chart-menu').classList.contains('hidden')) openChartMenu(); else closeChartMenu(); };
+    $('cm-close').onclick = closeChartMenu;
+    // 點選單外面（圖表上）就收起
+    $('chart-stage').addEventListener('pointerdown', function (e) {
+      if ($('chart-menu').classList.contains('hidden')) return;
+      if ($('chart-menu').contains(e.target)) return;
+      closeChartMenu();
+    }, true);
+    // 選單裡的按鈕按了之後收起（指標開關除外，方便一次開好幾個）
+    $('chart-menu').addEventListener('click', function (e) {
+      var b = e.target.closest('button'); if (!b) return;
+      if (wasLongPress()) { e.stopPropagation(); e.preventDefault(); return; }
+      if (b.closest('#seg-ind')) return;
+      if (b.closest('#seg-ex, #seg-tf, #seg-more, #seg-tools')) setTimeout(closeChartMenu, 0);
+    }, true);
+    document.querySelectorAll('#seg-tf button').forEach(function (b) {
+      onLongPress(b, function () {
+        var a = favList('tfFav', TF_FAV_DEF), i = a.indexOf(b.dataset.v);
+        if (i >= 0) a.splice(i, 1); else { if (a.length >= 6) { toast('上方最多放 6 個週期，先長按拿掉一個'); return; } a.push(b.dataset.v); }
+        S().tfFav = a; Store.save({ keepTime: true });
+        toast(i >= 0 ? '已從上方拿掉：' + b.textContent : '已釘到上方：' + b.textContent);
+        renderChartControls();
+      });
+    });
+    $('chart-note').onclick = function () { this.classList.toggle('open'); };
+    $('rail-toggle').onclick = function () { if (toolPanel === 'draw') closeTools(); else openDrawPanel(); };
+    $('rail-cursor').onclick = function () { AC().setTool(null); renderToolState(); };
+    $('de-more').onclick = function () { var x = $('de-extra'); x.classList.toggle('hidden'); this.classList.toggle('on', !x.classList.contains('hidden')); this.setAttribute('aria-expanded', x.classList.contains('hidden') ? 'false' : 'true'); };
+  }
+  function openDrawPanel() {
+    if (toolPanel === 'replay') AC().replay.stop();
+    toolPanel = 'draw';
+    cells.forEach(function (c) { if (c && c.view.draw) c.view.draw.setEdit(true); });
+    S().railOpen = true; Store.save({ keepTime: true });
     renderToolState();
   }
 
@@ -663,6 +760,7 @@
         var v = ChartView.create();
         v.mount(cell.children[0], cell.children[1], cell.children[2]);
         v.onChange(renderToolState);
+        if (v.draw) v.draw.setEdit(true);
         cells[i] = { view: v, cell: cell };
         bindCell(cell, i);
       }
@@ -759,6 +857,8 @@
       if (current === 'chart') { closeTools(); openChart(); }
     });
     setupTools();
+    setupChartBar();
+    cells.forEach(function (c) { if (c && c.view.draw) c.view.draw.setEdit(true); });
   }
 
   /* K 線種類 */
@@ -1105,11 +1205,15 @@
     'replay-pick': '點圖表上的一根 K 線，從那裡開始回放。'
   };
   var drawPick = { q: '', open: {} };
+  // 左邊工具列寬度有限：常用工具用兩三個字的短名稱
+  var RAIL_SHORT = { trend: '趨勢', hline: '水平', hray: '水平射', ray: '射線', vline: '垂直', channel: '通道', rect: '矩形', fib: '費波', fibext: '延伸', long: '做多', short: '做空', measure: '測量', text: '文字', brush: '畫筆', alert: '警報', erase: '刪線', arrow: '箭頭', note: '便條', ellipse: '橢圓', pitchfork: '叉子', parallel: '平行' };
+  function railLabel(id) { if (RAIL_SHORT[id]) return RAIL_SHORT[id]; var n = drawName(id).replace(/[（(].*$/, '').replace(/\s+/g, ''); return n.slice(0, 3); }
   function drawName(id) { return DRAW_SPECIAL[id] || (Draw.byId[id] ? Draw.byId[id].name : id); }
   function closeTools() {
     if (toolPanel === 'replay') AC().replay.stop();
     toolPanel = null;
-    cells.forEach(function (c) { if (c) { c.view.setTool(null); if (c.view.draw) c.view.draw.setEdit(false); } });
+    cells.forEach(function (c) { if (c) { c.view.setTool(null); if (c.view.draw) { c.view.draw.select(null); c.view.draw.setEdit(true); } } });
+    if (S().railOpen) { S().railOpen = false; Store.save({ keepTime: true }); }
     renderToolState();
   }
   function useDrawTool(id) {
@@ -1126,19 +1230,24 @@
     if (seg.dataset.key === key) return;
     seg.dataset.key = key;
     seg.innerHTML = ids.map(function (id) {
-      var cls = (id === mode ? 'on' : '') + (favs.indexOf(id) < 0 && !DRAW_SPECIAL[id] ? ' rec' : '');
-      return '<button type="button" data-v="' + id + '" class="' + cls.trim() + '">' + (favs.indexOf(id) >= 0 ? '' : '') + esc(drawName(id)) + '</button>';
+      var cls = 'rail-btn rail-tool' + (id === mode ? ' on' : '') + (favs.indexOf(id) < 0 && !DRAW_SPECIAL[id] ? ' rec' : '');
+      return '<button type="button" data-v="' + id + '" class="' + cls + '" title="' + esc(drawName(id)) + '" aria-label="' + esc(drawName(id)) + '">' + esc(railLabel(id)) + '</button>';
     }).join('');
   }
   function renderToolState() {
     var cs = AC()._state, dr = AC().draw;
-    var mode = cs.tool.mode, sel = toolPanel === 'draw' && !mode && dr ? dr.selected() : null;
+    var mode = cs.tool.mode, sel = !mode && dr ? dr.selected() : null;
     document.querySelectorAll('#seg-tools button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === toolPanel); });
     $('draw-bar').classList.toggle('hidden', toolPanel !== 'draw');
+    $('draw-rail').classList.toggle('open', toolPanel === 'draw');
+    $('rail-toggle').classList.toggle('on', toolPanel === 'draw' && !!mode);
+    $('rail-toggle').setAttribute('aria-expanded', toolPanel === 'draw' ? 'true' : 'false');
+    $('rail-cursor').classList.toggle('on', !mode);
     $('replay-bar').classList.toggle('hidden', toolPanel !== 'replay');
     if (toolPanel === 'draw') renderDrawBar(mode);
     $('draw-color').value = S().drawColor || '#e8e8e8';
-    $('btn-draw-hide').textContent = S().hideDrawings ? '顯示畫線' : '隱藏畫線';
+    $('btn-draw-hide').classList.toggle('on', !!S().hideDrawings);
+    $('btn-draw-hide').setAttribute('aria-label', S().hideDrawings ? '顯示畫線' : '隱藏畫線');
     $('btn-draw-magnet').classList.toggle('on', !!S().drawMagnet);
     $('btn-draw-stay').classList.toggle('on', !!S().drawStay);
     $('btn-draw-undo').disabled = !(dr && dr.hasUndo());
@@ -1149,8 +1258,9 @@
       hint = tool ? tool.hint : DRAW_HINT[mode] || '';
       if (tool && n > 0 && k > 0) hint = '已點 ' + k + ' 下，還要點 ' + (n - k) + ' 下。' + (S().drawMagnet ? '（磁鐵開著，會吸到開高低收）' : '');
       else if (tool && n < 0 && k > 0) hint = '已點 ' + k + ' 點。' + (k >= 2 ? '再點一次最後一點，或按「完成這條線」。' : '');
-    } else if (toolPanel === 'draw') {
-      hint = sel ? (sel.locked ? '這條線鎖住了，要先解鎖才能移動。' : '拖白色控制點改形狀，拖線本身可以整條移動。') : '點上面的工具開始畫；點已畫好的線可以選取、移動、改顏色。';
+      else if (tool && n !== 0) hint = (tool.name ? tool.name + '：' : '') + (tool.hint || '點一下放點。') + '手指按住拖動可以精準對點（十字在手指上方，放開才放點）。';
+    } else if (toolPanel === 'draw' && !sel) {
+      hint = '選左邊的工具開始畫。點已畫好的線可以選取、移動、改顏色。';
     }
     $('draw-hint').textContent = hint;
     $('draw-hint').classList.toggle('hidden', !hint);
@@ -1182,7 +1292,9 @@
     if (!$('de-size').value) $('de-size').value = '13';
     $('de-text').classList.toggle('hidden', !tool.text);
     $('de-lv').classList.toggle('hidden', DRAW_LV.indexOf(d.type) < 0);
-    $('de-lock').textContent = d.locked ? '解鎖' : '鎖定';
+    $('de-lock').classList.toggle('on', !!d.locked);
+    $('de-lock').setAttribute('aria-label', d.locked ? '解鎖' : '鎖定');
+    if (bar.dataset.last !== d.id) { $('de-extra').classList.add('hidden'); $('de-more').classList.remove('on'); bar.dataset.last = d.id; }
   }
   function drawSel() { var id = $('draw-edit').dataset.id; return id ? AC().draw.selected() : null; }
   function drawPatch(p) { var d = drawSel(); if (d) AC().draw.update(d.id, p); }
@@ -1230,10 +1342,10 @@
       if (v === 'alert') { Alerts.openPanel(slotSymbol(activeSlot())); return; }
       if (v === 'addlist') { var q = slotSymbol(activeSlot()).split('/'); addToListSheet(q[0], q[1]); return; }
       if (toolPanel === v) { closeTools(); return; }
+      if (v === 'draw') { AC().setTool(null); openDrawPanel(); return; }
       if (toolPanel === 'replay') AC().replay.stop();
       AC().setTool(null);
       toolPanel = v;
-      if (v === 'draw' && AC().draw) AC().draw.setEdit(true);
       if (v === 'replay') AC().replay.start();
       renderToolState();
     };
@@ -1291,7 +1403,7 @@
     $('de-close').onclick = function () { AC().draw.select(null); };
     // 電腦鍵盤：Esc 取消、Delete 刪除選取的線、Ctrl/⌘+Z 復原
     document.addEventListener('keydown', function (e) {
-      if (toolPanel !== 'draw' || current !== 'chart') return;
+      if (current !== 'chart') return;
       if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
       if (!$('modal').classList.contains('hidden') || !$('sheet').classList.contains('hidden')) return;
       var D = AC().draw, d = D.selected();
@@ -1414,6 +1526,7 @@
   /* ---------- 設定 ---------- */
   function renderSettings() {
     $('set-color').value = S().colorMode;
+    $('set-snow').checked = window.Snow ? (typeof S().snow === 'boolean' ? S().snow : !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) : false;
     S().maPeriods.forEach(function (p, i) { $('set-ma' + i).value = p; });
     var f = S().flow;
     $('set-fp').value = f.fpMode;
@@ -1553,6 +1666,7 @@
 
   function setupSettings() {
     $('set-color').onchange = function () { S().colorMode = this.value; Store.save(); applyColorMode(); };
+    $('set-snow').onchange = function () { S().snow = this.checked; Store.save({ keepTime: true }); if (window.Snow) Snow.refresh(); };
     [0, 1, 2].forEach(function (i) {
       $('set-ma' + i).onchange = function () {
         var n = Math.max(1, Math.min(500, parseInt(this.value, 10) || S().maPeriods[i]));
@@ -1874,7 +1988,7 @@
     } catch (e) {}
     applyColorMode();
     $('btn-settings').onclick = function () { go(current === 'settings' ? 'home' : 'settings'); };
-    document.querySelectorAll('#tabbar button').forEach(function (b) { b.onclick = function () { go(b.dataset.view); }; });
+    setupTabbar();
     setupWatch();
     setupChart();
     setupDom();
@@ -1894,6 +2008,7 @@
     if (window.DataView) DataView.init({ toast: toast, sheet: sheet, closeSheet: closeSheet, openChart: function (b, q) { openSymbol(b, q); } });
     var ui = {};
     try { ui = JSON.parse(localStorage.getItem('cpwa:ui') || '{}'); } catch (e) {}
+    if (window.Snow) Snow.init();
     go(VIEWS[ui.view] && ui.view !== 'settings' ? ui.view : 'home');
     setupSW();
     if (Sync.configured() && Sync.session()) Sync.syncNow();

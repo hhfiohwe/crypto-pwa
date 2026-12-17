@@ -391,7 +391,7 @@
   }
 
   // 舊版 App 上傳的設定沒有 3.0 的欄位（版面、指標庫…）：保留本機的，不要被預設值蓋掉
-  var NEW_SETTING_KEYS = ['activeList', 'mainListName', 'watchSort', 'chartType', 'scaleMode', 'invertScale', 'renkoBox', 'rangePct', 'compare', 'studies', 'layout', 'drawColor', 'hideDrawings', 'screener', 'drawFav', 'drawRecent', 'drawMagnet', 'drawStay', 'studyFav', 'studyRecent'];
+  var NEW_SETTING_KEYS = ['activeList', 'mainListName', 'watchSort', 'chartType', 'scaleMode', 'invertScale', 'renkoBox', 'rangePct', 'compare', 'studies', 'layout', 'drawColor', 'hideDrawings', 'screener', 'drawFav', 'drawRecent', 'drawMagnet', 'drawStay', 'studyFav', 'studyRecent', 'tfFav', 'snow', 'railOpen'];
   function keepNewSettings(rs, remoteRaw) {
     var raw = remoteRaw && remoteRaw.settings && typeof remoteRaw.settings === 'object' ? remoteRaw.settings : {};
     NEW_SETTING_KEYS.forEach(function (k) { if (raw[k] === undefined && data.settings[k] !== undefined) rs[k] = data.settings[k]; });

@@ -619,3 +619,215 @@ details.pk-cat summary::-webkit-details-marker { display: none; }
 details.pk-cat summary::after { content: '▾'; color: var(--muted); margin-left: 8px; }
 details.pk-cat[open] summary::after { content: '▴'; }
 details.pk-cat summary small { color: var(--muted); margin-left: auto; margin-right: 6px; }
+
+/* =====================================================================
+   3.3 雪花主題（Frost）：深夜藍底、冰藍點綴、卡片帶一點霜的邊。原創設計。
+   漲跌顏色仍然照設定（黑白／綠漲紅跌／紅漲綠跌），不受主題影響。
+   ===================================================================== */
+:root {
+  --bg: #070d16;
+  --bg2: #0a1220;
+  --surface: #0e1828;
+  --surface2: #142238;
+  --surface3: #1d3050;
+  --fg: #eaf4ff;
+  --muted: #8b9cb4;
+  --faint: #5d6e86;
+  --line: #15233a;
+  --card: #0e1828;
+  --accent: #6cc8ff;
+  --accent2: #b9e7ff;
+  --accent-ink: #03111e;
+  --ice: linear-gradient(135deg, #d6f2ff 0%, #6cc8ff 55%, #3b8fe0 100%);
+  --frost: rgba(150, 210, 255, 0.11);
+  --frost2: rgba(150, 210, 255, 0.2);
+  --card-bg: linear-gradient(180deg, rgba(21, 37, 62, 0.92) 0%, rgba(13, 23, 39, 0.94) 100%);
+  --up: #e6f1ff; --down: #7f8ea5; --up-bg: #2b4566; --down-bg: #1a2536;
+}
+body.c-gr { --up: #20b26c; --down: #ef454a; --up-bg: #20b26c; --down-bg: #ef454a; }
+body.c-rg { --up: #ef454a; --down: #20b26c; --up-bg: #ef454a; --down-bg: #20b26c; }
+html, body { background: var(--bg); }
+body { background: radial-gradient(130% 55% at 50% -8%, #123158 0%, rgba(7, 13, 22, 0) 62%), var(--bg); }
+a { color: var(--accent2); }
+
+/* 飄雪：在內容後面，卡片會擋住，不影響點擊 */
+.snow { position: fixed; inset: 0; z-index: 1; pointer-events: none; }
+main { z-index: 2; }
+
+/* 標題列、分頁列 */
+.topbar { background: linear-gradient(180deg, rgba(11, 24, 44, 0.97), rgba(7, 13, 22, 0.95)); border-bottom: 1px solid var(--line); }
+.topbar::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: linear-gradient(90deg, transparent, rgba(140, 210, 255, 0.35), transparent); pointer-events: none; }
+.brand .logo { width: 28px; height: 28px; border-radius: 8px; box-shadow: 0 0 14px rgba(108, 200, 255, 0.35); }
+body[data-view="home"] .topbar h1 { background: linear-gradient(90deg, #e9f7ff, #8fd8ff 60%, #5fb3ff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.net-dot.partial { background: linear-gradient(90deg, var(--accent) 50%, transparent 50%); border-color: var(--accent); }
+.tabbar { background: linear-gradient(0deg, rgba(6, 12, 22, 0.98), rgba(10, 20, 36, 0.96)); border-top: 1px solid var(--line); }
+.tabbar::before { content: ''; position: absolute; left: 0; right: 0; top: -1px; height: 1px; background: linear-gradient(90deg, transparent, rgba(140, 210, 255, 0.28), transparent); pointer-events: none; }
+.tabbar button { position: relative; }
+.tabbar button.active { color: var(--fg); }
+.tabbar button.active svg.ico { stroke: var(--accent); filter: drop-shadow(0 0 6px rgba(108, 200, 255, 0.55)); }
+.tabbar button.active::before { content: ''; position: absolute; top: 0; left: 32%; right: 32%; height: 2px; border-radius: 0 0 2px 2px; background: var(--ice); }
+
+/* 按鈕、輸入框 */
+.btn { background: var(--surface2); border: 1px solid var(--frost); }
+.btn:active { background: var(--surface3); }
+.btn.primary { background: var(--ice); color: var(--accent-ink); border-color: transparent; box-shadow: 0 2px 12px rgba(108, 200, 255, 0.25); }
+.btn.primary:active { filter: brightness(0.92); background: var(--ice); }
+input[type=text], input[type=url], input[type=password], input[type=number], input[type=email], input[type=search], select, textarea { background-color: var(--surface2); border: 1px solid var(--frost); }
+input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); }
+.seg { background: rgba(14, 26, 44, 0.9); border: 1px solid var(--frost); }
+.seg button.on { background: rgba(108, 200, 255, 0.16); color: var(--accent2); }
+#seg-ind button.on, #seg-draw button.on { background: rgba(108, 200, 255, 0.18); color: var(--accent2); }
+.seg.wide { border: 0; border-bottom: 1px solid var(--line); background: transparent; }
+.seg.wide button.on::after, .tabs-line button.on::after, .dv-tabs button.on::after { background: var(--ice); }
+.chip { background: var(--surface2); border: 1px solid var(--frost); }
+.chip.on { background: rgba(108, 200, 255, 0.16); color: var(--accent2); border-color: var(--frost2); }
+.list-tabs button { background: var(--surface); border: 1px solid var(--frost); }
+.list-tabs button.on { background: rgba(108, 200, 255, 0.16); color: var(--accent2); }
+.link-btn { color: var(--accent2); }
+
+/* 卡片、面板：帶一點霜的漸層和邊框 */
+.card, .panel, .dv-panel { background: var(--card-bg); border: 1px solid var(--frost); box-shadow: inset 0 1px 0 rgba(200, 235, 255, 0.05), 0 6px 20px rgba(0, 0, 0, 0.22); }
+.card > h2::before, .panel-title::before { content: '❄'; color: var(--accent); font-size: 0.8em; margin-right: 7px; opacity: 0.9; }
+.hcard, .dv-card { background: var(--card-bg); border: 1px solid var(--frost); }
+.dv-panel .dv-card { background: rgba(20, 34, 56, 0.9); }
+.hcard:active, .mk-list li:active { background: var(--surface2); }
+.sheet-box { background: linear-gradient(180deg, #0f1c30, #0a1322); border-top: 1px solid var(--frost2); }
+.sheet-head h2::before { content: '❄'; color: var(--accent); font-size: 0.8em; margin-right: 6px; }
+.modal-box { background: linear-gradient(180deg, #11203a, #0c1628); border: 1px solid var(--frost2); }
+.toast { background: rgba(22, 40, 66, 0.97); color: var(--fg); border: 1px solid var(--frost2); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4); }
+.alert-banner { background: rgba(22, 40, 66, 0.98); border-left: 3px solid var(--accent); }
+.update-banner { background: var(--ice); color: var(--accent-ink); }
+.warn-box { background: rgba(10, 20, 36, 0.8); border-color: var(--frost2); }
+pre.help { background: rgba(10, 20, 36, 0.9); color: #cfe2f5; }
+.dv-head { background: rgba(7, 13, 22, 0.96); }
+.dv-tbl th { background: #0f1b2d; }
+.dv-spin { border-top-color: var(--accent); }
+
+/* 首頁：大標題後面有一朵淡淡的雪花 */
+.hero { position: relative; overflow: hidden; }
+.hero::after {
+  content: ''; position: absolute; right: -18px; top: -26px; width: 150px; height: 150px; pointer-events: none; opacity: 0.16;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='none' stroke='%23bfe9ff' stroke-width='3' stroke-linecap='round'%3E%3Cg id='a'%3E%3Cpath d='M50 50V10M40 22l10 8 10-8M43 14l7 5 7-5'/%3E%3C/g%3E%3Cuse href='%23a' transform='rotate(60 50 50)'/%3E%3Cuse href='%23a' transform='rotate(120 50 50)'/%3E%3Cuse href='%23a' transform='rotate(180 50 50)'/%3E%3Cuse href='%23a' transform='rotate(240 50 50)'/%3E%3Cuse href='%23a' transform='rotate(300 50 50)'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+}
+.hero-name { background: linear-gradient(90deg, #eef9ff, #9adcff); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.quick svg { background: linear-gradient(160deg, #18304f, #0f1d32); border: 1px solid var(--frost); stroke: var(--accent2); box-shadow: inset 0 1px 0 rgba(200, 235, 255, 0.08); }
+.quick button:active svg { background: #1d3a60; }
+.spark polyline { stroke: var(--up); }
+.pill { background: var(--surface2); }
+.wl-row { margin: 0 12px 8px; border: 1px solid var(--frost); border-radius: 14px; background: var(--card-bg); box-shadow: inset 0 1px 0 rgba(200, 235, 255, 0.05); }
+.wl-row:active { background: var(--surface2); }
+
+/* ---------- 3.3 圖表頁：參考 TradingView 手機版的版面 ---------- */
+#view-chart.active { display: flex; flex-direction: column; }
+.cbar {
+  flex: none; display: flex; align-items: center; gap: 3px; min-height: 46px;
+  padding: 5px calc(6px + var(--sar)) 5px calc(6px + var(--sal));
+  background: rgba(9, 18, 32, 0.96); border-bottom: 1px solid var(--line);
+}
+.cbar .symbol-select {
+  flex: none; width: auto; min-width: 0; max-width: 40vw; min-height: 36px; height: 36px; padding: 0 26px 0 10px;
+  font-size: 16px; font-weight: 700; border-radius: 10px; border: 1px solid var(--frost); background-color: var(--surface2); color: var(--fg);
+  -webkit-appearance: none; appearance: none; text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 4l4 4 4-4' fill='none' stroke='%238fd8ff' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 9px center; background-size: 11px;
+}
+.cbar-tf { flex: 1; min-width: 0; display: flex; gap: 1px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.cbar-tf::-webkit-scrollbar { display: none; }
+.cbar-tf button { flex: none; background: none; border: 0; color: var(--muted); font-size: 14px; min-height: 36px; min-width: 34px; padding: 0 5px; border-radius: 9px; cursor: pointer; }
+.cbar-tf button.on { background: rgba(108, 200, 255, 0.16); color: var(--accent2); font-weight: 700; }
+.cbar-tf button.tmp { font-style: italic; }
+.cb-btn { flex: none; min-width: 36px; height: 36px; border: 0; background: none; color: var(--muted); border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; gap: 1px; cursor: pointer; padding: 0 4px; }
+.cb-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+#cb-more svg circle { fill: currentColor; stroke: none; }
+.cb-btn.txt i { font-style: italic; font-weight: 700; font-family: Georgia, "Times New Roman", serif; font-size: 18px; }
+.cb-btn.txt span { font-size: 11px; font-weight: 700; color: var(--accent2); }
+.cb-btn.on, .cb-btn:active { color: var(--accent2); background: rgba(108, 200, 255, 0.12); }
+.chart-stage { position: relative; flex: 1; min-height: 0; display: flex; }
+.chart-stage > .chart-wrap { flex: 1; min-height: 0; min-width: 0; }
+.chart-cell { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.chart-stage .chart-cell[data-slot="0"] .chart-legend { left: 54px; }
+.chart-wrap.grid:not(.lay-1) .chart-cell:not([data-slot="0"]) .chart-legend { left: 6px; }
+
+/* 「更多」面板 */
+.chart-menu {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 20; max-height: 100%; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  padding: 10px calc(10px + var(--sar)) 10px calc(10px + var(--sal));
+  background: rgba(9, 17, 30, 0.97); border-bottom: 1px solid var(--frost2); box-shadow: 0 14px 34px rgba(0, 0, 0, 0.55);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+}
+.cm-row { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 8px; }
+.cm-label { flex: none; width: 42px; font-size: 12px; color: var(--faint); padding-top: 10px; }
+.cm-row .seg { flex: 1; min-width: 0; }
+.seg.wrap { flex-wrap: wrap; }
+.seg.wrap button { flex: none; }
+.cm-tip { font-size: 11.5px; color: var(--faint); margin: -4px 0 10px 50px; }
+.cm-close { width: 100%; margin-top: 2px; }
+
+/* 左邊畫線工具列 */
+.draw-rail { position: absolute; left: calc(6px + var(--sal)); top: 8px; bottom: 8px; z-index: 12; display: flex; flex-direction: column; align-items: center; gap: 5px; pointer-events: none; }
+.draw-rail > * { pointer-events: auto; }
+.rail-btn {
+  flex: none; width: 44px; min-height: 40px; border-radius: 11px; border: 1px solid var(--frost);
+  background: rgba(13, 25, 43, 0.93); color: var(--fg); display: flex; align-items: center; justify-content: center;
+  font-size: 11px; line-height: 1.15; padding: 2px; text-align: center; cursor: pointer; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+.rail-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.rail-btn.on { background: var(--ice); color: var(--accent-ink); border-color: transparent; font-weight: 700; }
+.rail-btn.rec { font-style: italic; color: var(--muted); }
+.rail-btn.danger { color: #ff9a9d; }
+.rail-btn:active { filter: brightness(1.2); }
+.draw-rail.open .rail-toggle { color: var(--accent2); border-color: var(--frost2); }
+.rail-toggle.on { box-shadow: 0 0 0 2px rgba(108, 200, 255, 0.6), 0 3px 10px rgba(0, 0, 0, 0.35); }
+.rail-body { display: flex; flex-direction: column; align-items: center; gap: 5px; overflow-y: auto; min-height: 0; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding: 0 2px 4px; }
+.rail-body::-webkit-scrollbar { display: none; }
+.rail-tools { display: flex; flex-direction: column; gap: 5px; }
+.rail-sep { flex: none; width: 26px; height: 1px; background: var(--frost2); margin: 2px 0; }
+.rail-btn.color-pick input { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 7px; background: none; }
+#btn-draw-hide.on { color: var(--accent2); }
+#btn-draw-hide.on svg path { stroke-dasharray: 3 3; }
+#btn-draw-undo[disabled] { opacity: 0.35; }
+
+/* 提示、完成鈕、編輯列、回放列：浮在圖表上 */
+.draw-hint {
+  position: absolute; left: 60px; right: 64px; bottom: 34px; z-index: 11; pointer-events: none; text-align: center;
+  font-size: 12px; line-height: 1.45; color: #dcefff; background: rgba(9, 18, 32, 0.9); border: 1px solid var(--frost2); border-radius: 10px; padding: 6px 10px;
+}
+.float-btn { position: absolute; top: 8px; right: 66px; z-index: 13; min-height: 36px; padding: 0 14px; border-radius: 18px; border: 0; font-weight: 700; cursor: pointer; }
+.float-btn.primary { background: var(--ice); color: var(--accent-ink); box-shadow: 0 4px 14px rgba(108, 200, 255, 0.35); }
+.draw-edit {
+  position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 13; max-width: calc(100% - 16px);
+  background: rgba(12, 24, 42, 0.97); border: 1px solid var(--frost2); border-radius: 14px; padding: 4px; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+.draw-edit.hidden { display: none; }
+.de-main { display: flex; align-items: center; gap: 1px; }
+.de-ico { flex: none; width: 38px; height: 38px; border: 0; background: none; color: var(--fg); border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.de-ico svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#de-more svg circle { fill: currentColor; stroke: none; }
+.de-ico.on { background: rgba(108, 200, 255, 0.18); color: var(--accent2); }
+.de-ico.danger { color: #ff9a9d; }
+.de-ico.color-pick input { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 7px; background: none; }
+.draw-edit .de-name { font-size: 12px; color: var(--muted); max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 4px 0 6px; flex: none; }
+#draw-edit select { width: auto; min-width: 0; max-width: 110px; height: 34px; min-height: 0; border-radius: 9px; background-color: var(--surface2); color: inherit; border: 1px solid var(--frost); padding: 0 6px; font-size: 16px; flex: none; }
+.de-extra { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 4px 2px; margin-top: 4px; border-top: 1px solid var(--line); max-width: 340px; }
+.de-extra.hidden { display: none; }
+.replay-bar {
+  position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 13; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 16px); overflow-x: auto;
+  background: rgba(12, 24, 42, 0.97); border: 1px solid var(--frost2); border-radius: 14px; padding: 5px 6px; box-shadow: 0 8px 26px rgba(0, 0, 0, 0.5);
+}
+.replay-bar.hidden { display: none; }
+.replay-bar .seg { flex: none; }
+
+/* 圖表下方說明：平常一行，點一下展開 */
+.chart-note { flex: none; max-height: 28px; min-height: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; padding: 6px calc(12px + var(--sar)) 6px calc(12px + var(--sal)); cursor: pointer; background: rgba(8, 15, 27, 0.95); }
+.chart-note > * { display: inline; }
+.chart-note.open { max-height: 32vh; overflow-y: auto; white-space: normal; }
+.chart-note.open > * { display: block; }
+.chart-note:empty { display: none; }
+.chart-cell.active::after { border-color: var(--accent); }
+.chart-wrap.grid { background: var(--line); }
+
+.draw-rail.open ~ .draw-edit { left: calc(50% + 26px); max-width: calc(100% - 66px); }
+.draw-hint { max-width: 460px; margin: 0 auto; }
+.chart-note:not(.open) br { display: none; }
