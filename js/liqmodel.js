@@ -1,12 +1,17 @@
-/* 清算模型與數據計算（3.2）：只做計算，不連網，方便測試。
+/* 清算模型與數據計算（3.2，3.3 改進）：只做計算，不連網，方便測試。
  *
  * 清算地圖／清算熱圖是「估算」，不是交易所公布的資料。做法：
  * 1. 每根 K 線看未平倉量（OI）的變化。增加的部分當作「新開的倉位」，開倉價用這根 K 線的 (高+低+收)/3。
- * 2. 新倉位依多空比例分成多單、空單，再依槓桿分佈（例如 10 倍、25 倍、50 倍、100 倍）算出各自的強平價：
+ * 2. 新倉位分成多單、空單：優先用「這根 K 線」的主動買入比例（主動買多＝追多的人多），
+ *    拿不到才用多空帳戶比，再拿不到就各半。
+ * 3. 再依槓桿分佈算出各自的強平價：
  *    多單強平價 ≈ 開倉價 × (1 − 1/槓桿 + 維持保證金率)，空單強平價 ≈ 開倉價 × (1 + 1/槓桿 − 維持保證金率)。
- * 3. 之後只要價格碰到某個強平價，那一格就當作已經清算掉（歸零）。OI 減少時，所有還沒清算的倉位按比例縮小（當作有人平倉）。
- * 4. 三家交易所各自算，最後依你勾選的交易所加總，就是「聚合」。
- * 模型從資料的第一根 K 線開始累積，所以最前面一段會偏少。
+ * 4. 之後只要價格碰到某個強平價，那一格就當作已經清算掉（歸零）。
+ * 5. OI 減少時，先扣掉這根 K 線已經被清算掉的部分，剩下的才是「主動平倉」；
+ *    依這根 K 線的價格走向（跌＝多單在平，漲＝空單在平）和主動賣出比例，決定多單、空單各平掉多少。
+ * 6. 槓桿分佈可以用固定的三種，或「自動校正」：拿本機收集的真實爆倉單，找出最吻合的槓桿比例。
+ * 7. 三家交易所各自算，最後依你勾選的交易所加總，就是「聚合」。
+ * 模型從資料的第一根 K 線開始累積；畫面前面多抓的一段（暖機）只用來累積，不畫出來。
  */
 (function (root) {
   'use strict';
@@ -15,10 +20,13 @@
 
   // 槓桿分佈（權重加總為 1）
   var MODELS = {
+    auto: { name: '自動校正（用真實爆倉）', tiers: [{ lev: 10, w: 0.3 }, { lev: 25, w: 0.3 }, { lev: 50, w: 0.25 }, { lev: 100, w: 0.15 }] },
     low:  { name: '保守（低槓桿多）', tiers: [{ lev: 5, w: 0.2 }, { lev: 10, w: 0.35 }, { lev: 20, w: 0.25 }, { lev: 50, w: 0.15 }, { lev: 100, w: 0.05 }] },
     std:  { name: '標準', tiers: [{ lev: 10, w: 0.3 }, { lev: 25, w: 0.3 }, { lev: 50, w: 0.25 }, { lev: 100, w: 0.15 }] },
     high: { name: '高槓桿', tiers: [{ lev: 25, w: 0.25 }, { lev: 50, w: 0.35 }, { lev: 75, w: 0.2 }, { lev: 100, w: 0.2 }] }
   };
+  // 自動校正時可以選的槓桿
+  var GRID = [5, 10, 20, 25, 50, 75, 100];
   var MM = 0.005; // 維持保證金率（大約值）
 
   /* 把一串 {t, v} 依時間對齊到 K 線（取這根 K 線收盤前最後一筆），沒有就給 null */
@@ -36,20 +44,70 @@
     return out;
   }
 
+  /* 把 {t, buy, sell} 對齊到 K 線，回傳每根 K 線的主動買入比例（0~1）或 null。
+   * 資料的時間是那一段的開始（幣安、OKX 都是），所以用同一根 K 線的開始時間比對。 */
+  function alignTaker(rows, times, tfSec) {
+    var out = new Array(times.length), m = {};
+    for (var i = 0; i < times.length; i++) out[i] = null;
+    if (!rows || !rows.length) return out;
+    rows.forEach(function (r) {
+      var tot = r.buy + r.sell;
+      if (!(tot > 0)) return;
+      var k = Math.floor(r.t / tfSec) * tfSec;
+      var o = m[k] || (m[k] = { b: 0, s: 0 });
+      o.b += r.buy; o.s += r.sell;
+    });
+    for (var j = 0; j < times.length; j++) {
+      var x = m[Math.floor(times[j] / tfSec) * tfSec];
+      if (x && x.b + x.s > 0) out[j] = x.b / (x.b + x.s);
+    }
+    return out;
+  }
+
+  /* K 線自己帶的主動買入量（幣安合約 K 線有） */
+  function takerFromCandles(candles) {
+    return candles.map(function (k) { return k.tb >= 0 && k.volume > 0 ? Math.min(1, Math.max(0, k.tb / k.volume)) : null; });
+  }
+
+  function clamp(x, a, b) { return x < a ? a : x > b ? b : x; }
+
+  /* 新開倉位裡多單的比例：主動買入比例為主，多空帳戶比為輔 */
+  function openLongFrac(tk, ls) {
+    var t = tk != null && tk > 0 && tk < 1 ? tk : null;
+    var l = ls != null && ls > 0 && ls < 1 ? ls : null;
+    if (t != null && l != null) return clamp(0.75 * t + 0.25 * l, 0.05, 0.95);
+    if (t != null) return clamp(t, 0.05, 0.95);
+    if (l != null) return clamp(l, 0.05, 0.95);
+    return 0.5;
+  }
+
+  /* 平倉裡多單的比例：價格跌＝多單在平（停損、止盈都是賣），漲＝空單在平；有主動賣出比例就一起參考 */
+  function closeLongFrac(k, tk) {
+    var r = k.open > 0 ? (k.close - k.open) / k.open : 0;
+    var byDir = 0.5 - 0.35 * Math.tanh(r / 0.004);
+    if (tk != null && tk > 0 && tk < 1) return clamp(0.5 * byDir + 0.5 * (1 - tk), 0.1, 0.9);
+    return clamp(byDir, 0.1, 0.9);
+  }
+
   /* 跑模型
-   * opts.candles: [{time, open, high, low, close}]（由舊到新，時間間隔固定）
+   * opts.candles: [{time, open, high, low, close, volume, tb?}]（由舊到新，時間間隔固定）
    * opts.oi: { binance: [每根 K 線的 OI（幣）或 null], okx: [...], bybit: [...] }
-   * opts.longFrac: { binance: [每根 K 線的多單比例 0~1 或 null], ... }（沒有就當 0.5）
-   * opts.model: 'low' | 'std' | 'high'
+   * opts.taker: { binance: [每根 K 線的主動買入比例 0~1 或 null], ... }（某家沒有就用 opts.takerAll）
+   * opts.takerAll: [每根 K 線的主動買入比例]（全市場參考，例如幣安的）
+   * opts.longFrac: { binance: [每根 K 線的多單帳戶比例 0~1 或 null], ... }
+   * opts.model: 'auto' | 'low' | 'std' | 'high'，或直接給 opts.tiers
    * opts.bins: 價格格數（預設 240）
-   * 回傳：{ lo, step, bins, n, tiers, heat: {ex: Float32Array(n*bins)}, long: {ex: [Float64Array(bins) 每個槓桿一條]}, short: {...}, opened: {ex: 累積新開名目}, price }
+   * opts.warm: 前面幾根只用來累積，不記錄熱圖（預設 0）
+   * opts.noHeat: 不記錄熱圖（校正時用，比較快）
+   * opts.record: true 時記錄每根 K 線被清算掉的金額 wipedL / wipedS（每家一條）
+   * 回傳：{ lo, step, bins, n, tiers, heat: {ex: Float32Array(n*bins)}, long: {ex: [Float64Array(bins) 每個槓桿一條]}, short: {...}, opened: {ex}, price, times, used }
    */
   function run(opts) {
     var c = opts.candles || [];
     var n = c.length;
-    var model = MODELS[opts.model] || MODELS.std;
-    var tiers = model.tiers;
+    var tiers = opts.tiers || (MODELS[opts.model] || MODELS.std).tiers;
     var bins = opts.bins || 240;
+    var warm = clamp(opts.warm || 0, 0, Math.max(0, n - 2));
     var lo = Infinity, hi = -Infinity;
     for (var i = 0; i < n; i++) { if (c[i].low < lo) lo = c[i].low; if (c[i].high > hi) hi = c[i].high; }
     if (!n || !(lo > 0) || !(hi > 0)) return null;
@@ -59,7 +117,9 @@
     lo = Math.min(lo, price) * (1 - pad);
     hi = Math.max(hi, price) * (1 + pad);
     var step = (hi - lo) / bins;
-    var res = { lo: lo, hi: hi, step: step, bins: bins, n: n, tiers: tiers, heat: {}, long: {}, short: {}, opened: {}, price: price, times: c.map(function (k) { return k.time; }), used: [] };
+    var nOut = n - warm;
+    var res = { lo: lo, hi: hi, step: step, bins: bins, n: nOut, warm: warm, tiers: tiers, heat: {}, long: {}, short: {}, opened: {}, price: price,
+      times: c.slice(warm).map(function (k) { return k.time; }), used: [], wipedL: {}, wipedS: {}, takerUsed: {} };
 
     function bin(p) { return Math.floor((p - lo) / step); }
 
@@ -68,30 +128,40 @@
       if (!oi || !oi.some(function (v) { return v > 0; })) return;
       res.used.push(ex);
       var lf = opts.longFrac && opts.longFrac[ex];
+      var tkOwn = opts.taker && opts.taker[ex];
+      var tkAll = opts.takerAll;
+      var nT = tiers.length;
       var L = tiers.map(function () { return new Float64Array(bins); });
       var Sh = tiers.map(function () { return new Float64Array(bins); });
-      var heat = new Float32Array(n * bins);
-      var prev = null, opened = 0;
+      var heat = opts.noHeat ? null : new Float32Array(nOut * bins);
+      var wL = opts.record ? new Float64Array(n) : null, wS = opts.record ? new Float64Array(n) : null;
+      var prev = null, opened = 0, nTk = 0, nOpen = 0;
       for (var i = 0; i < n; i++) {
         var k = c[i];
-        // 1) 這根 K 線碰到的強平價 → 清算掉
+        // 1) 這根 K 線碰到的強平價 → 清算掉（記下清算了多少）
         var bl = Math.max(0, bin(k.low)), bh = Math.min(bins - 1, bin(k.high));
-        for (var t = 0; t < tiers.length; t++) {
+        var gone = 0, goneL = 0, goneS = 0;
+        for (var t = 0; t < nT; t++) {
           var la = L[t], sa = Sh[t], j;
-          for (j = bl; j < bins; j++) la[j] = 0;          // 多單強平價 ≥ 最低價 → 已觸發
-          for (j = 0; j <= bh && j < bins; j++) sa[j] = 0; // 空單強平價 ≤ 最高價 → 已觸發
+          for (j = bl; j < bins; j++) { if (la[j]) { goneL += la[j]; la[j] = 0; } }          // 多單強平價 ≥ 最低價 → 已觸發
+          for (j = 0; j <= bh && j < bins; j++) { if (sa[j]) { goneS += sa[j]; sa[j] = 0; } } // 空單強平價 ≤ 最高價 → 已觸發
         }
+        gone = goneL + goneS;
+        if (wL) { wL[i] = goneL; wS[i] = goneS; }
+        var tk = tkOwn && tkOwn[i] != null ? tkOwn[i] : (tkAll && tkAll[i] != null ? tkAll[i] : null);
         // 2) OI 變化
         var v = oi[i];
         if (v > 0) {
           if (prev > 0) {
             var d = v - prev;
+            var p = (k.high + k.low + k.close) / 3;
             if (d > 0) {
-              var p = (k.high + k.low + k.close) / 3;
               var notional = d * p;
               opened += notional;
-              var f = lf && lf[i] > 0 && lf[i] < 1 ? lf[i] : 0.5;
-              for (var t2 = 0; t2 < tiers.length; t2++) {
+              nOpen++;
+              if (tk != null) nTk++;
+              var f = openLongFrac(tk, lf ? lf[i] : null);
+              for (var t2 = 0; t2 < nT; t2++) {
                 var lev = tiers[t2].lev, amt = notional * tiers[t2].w;
                 var lp = p * (1 - 1 / lev + MM), sp = p * (1 + 1 / lev - MM);
                 var b1 = bin(lp), b2 = bin(sp);
@@ -100,27 +170,170 @@
                 if (b2 >= 0 && b2 < bins && sp > k.high) Sh[t2][b2] += amt * (1 - f);
               }
             } else if (d < 0) {
-              var fac = v / prev;
-              for (var t3 = 0; t3 < tiers.length; t3++) {
-                for (var j2 = 0; j2 < bins; j2++) { L[t3][j2] *= fac; Sh[t3][j2] *= fac; }
+              // 減少的部分先扣掉這根 K 線已經清算掉的，剩下才是主動平倉
+              var closing = Math.max(0, -d * p - gone);
+              if (closing > 0) {
+                var totL = 0, totS = 0, t3, j2;
+                for (t3 = 0; t3 < nT; t3++) for (j2 = 0; j2 < bins; j2++) { totL += L[t3][j2]; totS += Sh[t3][j2]; }
+                var sL = closeLongFrac(k, tk);
+                var aL = Math.min(totL, closing * sL), aS = closing - aL;
+                if (aS > totS) { aL = Math.min(totL, aL + (aS - totS)); aS = totS; }
+                var fL = totL > 0 ? 1 - aL / totL : 1, fS = totS > 0 ? 1 - aS / totS : 1;
+                for (t3 = 0; t3 < nT; t3++) {
+                  if (fL < 1) for (j2 = 0; j2 < bins; j2++) L[t3][j2] *= fL;
+                  if (fS < 1) for (j2 = 0; j2 < bins; j2++) Sh[t3][j2] *= fS;
+                }
               }
             }
           }
           prev = v;
         }
-        // 3) 記錄這個時間點的熱度
-        var off = i * bins;
-        for (var t4 = 0; t4 < tiers.length; t4++) {
-          var la2 = L[t4], sa2 = Sh[t4];
-          for (var j3 = 0; j3 < bins; j3++) heat[off + j3] += la2[j3] + sa2[j3];
+        // 3) 記錄這個時間點的熱度（暖機段不記）
+        if (heat && i >= warm) {
+          var off = (i - warm) * bins;
+          for (var t4 = 0; t4 < nT; t4++) {
+            var la2 = L[t4], sa2 = Sh[t4];
+            for (var j3 = 0; j3 < bins; j3++) heat[off + j3] += la2[j3] + sa2[j3];
+          }
         }
       }
-      res.heat[ex] = heat;
+      if (heat) res.heat[ex] = heat;
+      if (wL) { res.wipedL[ex] = wL; res.wipedS[ex] = wS; }
       res.long[ex] = L;
       res.short[ex] = Sh;
       res.opened[ex] = opened;
+      res.takerUsed[ex] = nOpen ? nTk / nOpen : 0;
     });
     return res;
+  }
+
+  /* 非負最小平方法（座標下降），變數很少（≤ 10）時夠用
+   * X: 每一列是一筆資料（陣列，長度 m），y: 目標值 */
+  function nnls(X, y, m, iters) {
+    var beta = new Float64Array(m), r = y.slice(), nrm = new Float64Array(m);
+    for (var j = 0; j < m; j++) { var s2 = 0; for (var i = 0; i < X.length; i++) s2 += X[i][j] * X[i][j]; nrm[j] = s2; }
+    for (var it = 0; it < (iters || 300); it++) {
+      var moved = 0;
+      for (var jj = 0; jj < m; jj++) {
+        if (!(nrm[jj] > 0)) continue;
+        var g = 0;
+        for (var i2 = 0; i2 < X.length; i2++) g += X[i2][jj] * r[i2];
+        var nb = Math.max(0, beta[jj] + g / nrm[jj]), db = nb - beta[jj];
+        if (db) {
+          for (var i3 = 0; i3 < X.length; i3++) r[i3] -= X[i3][jj] * db;
+          beta[jj] = nb;
+          moved += Math.abs(db);
+        }
+      }
+      if (moved < 1e-12) break;
+    }
+    return Array.prototype.slice.call(beta);
+  }
+
+  function corr(a, b) {
+    var n = a.length; if (n < 3) return NaN;
+    var ma = 0, mb = 0, i;
+    for (i = 0; i < n; i++) { ma += a[i]; mb += b[i]; }
+    ma /= n; mb /= n;
+    var sab = 0, sa = 0, sb = 0;
+    for (i = 0; i < n; i++) { var x = a[i] - ma, y = b[i] - mb; sab += x * y; sa += x * x; sb += y * y; }
+    return sa > 0 && sb > 0 ? sab / Math.sqrt(sa * sb) : NaN;
+  }
+
+  /* 把真實爆倉紀錄放到每根 K 線（依交易所、多空分開），並標出「這段時間有在收集」的 K 線
+   * recs: [{t(毫秒), ex, side, usd}]，cover: {ex: [[開始毫秒, 結束毫秒], ...]} */
+  function bucketActual(recs, times, tfSec, cover) {
+    var n = times.length, out = {};
+    EX.forEach(function (ex) {
+      var A = { long: new Float64Array(n), short: new Float64Array(n), mask: new Uint8Array(n), count: 0 };
+      var iv = (cover && cover[ex]) || [];
+      for (var i = 0; i < n; i++) {
+        var s0 = times[i] * 1000, s1 = (times[i] + tfSec) * 1000;
+        // 這根 K 線的時間至少 90% 有在收集才拿來比對
+        var cov = 0;
+        iv.forEach(function (x) { var a = Math.max(s0, x[0]), b = Math.min(s1, x[1]); if (b > a) cov += b - a; });
+        if (cov >= 0.9 * (s1 - s0)) A.mask[i] = 1;
+      }
+      out[ex] = A;
+    });
+    var t0 = times[0];
+    (recs || []).forEach(function (r) {
+      var A = out[r.ex];
+      if (!A || !(r.usd > 0)) return;
+      var i = Math.floor((r.t / 1000 - t0) / tfSec);
+      if (i < 0 || i >= n || !A.mask[i]) return;
+      A[r.side === 'long' ? 'long' : 'short'][i] += r.usd;
+      A.count++;
+    });
+    return out;
+  }
+
+  /* 自動校正槓桿分佈
+   * base: run 需要的資料（candles、oi、taker、takerAll、longFrac、bins）
+   * actual: bucketActual 的結果（K 線要跟 base.candles 一樣）
+   * prior: 預設的槓桿分佈 [{lev, w}]
+   * 回傳 { tiers, ok, n, cand, rFit, rPrior, lambda, reason } */
+  function calibrate(base, actual, prior, opt) {
+    opt = opt || {};
+    var minRecs = opt.minRecs || 15, minBars = opt.minBars || 6;
+    var grid = opt.grid || GRID;
+    var priorW = grid.map(function (lev) { var x = prior.filter(function (t) { return t.lev === lev; })[0]; return x ? x.w : 0; });
+    var total = 0, usable = [];
+    EX.forEach(function (ex) {
+      var A = actual[ex];
+      if (!A || !base.oi[ex]) return;
+      var bars = 0;
+      for (var i = 0; i < A.mask.length; i++) if (A.mask[i]) bars++;
+      if (A.count >= 3 && bars >= minBars) { usable.push(ex); total += A.count; }
+    });
+    var out = { tiers: prior, ok: false, n: total, grid: grid };
+    if (total < minRecs || !usable.length) { out.reason = 'few'; return out; }
+    // 每個槓桿單獨跑一次（假設全部倉位都是這個槓桿），記錄每根 K 線會被清算多少
+    var U = grid.map(function (lev) {
+      var o = {}; for (var k in base) o[k] = base[k];
+      o.tiers = [{ lev: lev, w: 1 }]; o.noHeat = true; o.record = true; o.warm = 0;
+      return run(o);
+    });
+    var X = [], y = [];
+    usable.forEach(function (ex) {
+      var A = actual[ex], n = A.mask.length;
+      // 依交易所各自正規化：真實總額、模型（用預設分佈）總額都縮成 1，只比形狀不比大小
+      var sumA = 0, sumP = 0, i, g;
+      for (i = 0; i < n; i++) if (A.mask[i]) {
+        sumA += A.long[i] + A.short[i];
+        for (g = 0; g < grid.length; g++) sumP += priorW[g] * (U[g].wipedL[ex][i] + U[g].wipedS[ex][i]);
+      }
+      if (!(sumA > 0)) return;
+      if (!(sumP > 0)) { sumP = 0; for (i = 0; i < n; i++) if (A.mask[i]) for (g = 0; g < grid.length; g++) sumP += (U[g].wipedL[ex][i] + U[g].wipedS[ex][i]) / grid.length; }
+      if (!(sumP > 0)) return;
+      for (i = 0; i < n; i++) {
+        if (!A.mask[i]) continue;
+        X.push(grid.map(function (_, gg) { return U[gg].wipedL[ex][i] / sumP; })); y.push(A.long[i] / sumA);
+        X.push(grid.map(function (_, gg) { return U[gg].wipedS[ex][i] / sumP; })); y.push(A.short[i] / sumA);
+      }
+    });
+    out.rows = y.length;
+    if (y.length < minBars * 2) { out.reason = 'few'; return out; }
+    var beta = nnls(X, y, grid.length, 400);
+    var sb = beta.reduce(function (a, b) { return a + b; }, 0);
+    if (!(sb > 0)) { out.reason = 'nofit'; return out; }
+    var wFit = beta.map(function (b) { return b / sb; });
+    function pred(w) { return X.map(function (row) { var s = 0; for (var g = 0; g < row.length; g++) s += row[g] * w[g]; return s; }); }
+    var rFit = corr(pred(wFit), y), rPrior = corr(pred(priorW), y);
+    out.rFit = rFit; out.rPrior = rPrior;
+    // 吻合度太低（< 0.2）代表這段資料看不出槓桿分佈，校正不可靠；沒比預設好也不用
+    if (!(rFit >= (opt.minR || 0.2))) { out.reason = 'weak'; out.lambda = 0; return out; }
+    if (!(rFit > (isFinite(rPrior) ? rPrior : -1) + 0.02)) { out.reason = 'nogain'; out.lambda = 0; return out; }
+    // 資料越多、吻合度越高，越相信校正結果（最多 85%）
+    var lambda = Math.min(0.85, total / (total + 40)) * Math.min(1, rFit);
+    var w = grid.map(function (_, g) { return lambda * wFit[g] + (1 - lambda) * priorW[g]; });
+    var tiers = [];
+    grid.forEach(function (lev, g) { if (w[g] >= 0.02) tiers.push({ lev: lev, w: w[g] }); });
+    var sw = tiers.reduce(function (a, t) { return a + t.w; }, 0);
+    tiers.forEach(function (t) { t.w = t.w / sw; });
+    out.tiers = tiers; out.ok = true; out.lambda = lambda; out.wFit = wFit;
+    out.rMix = corr(pred(grid.map(function (lev) { var x = tiers.filter(function (t) { return t.lev === lev; })[0]; return x ? x.w : 0; })), y);
+    return out;
   }
 
   /* 把選到的交易所加總成一張熱圖（n × bins） */
@@ -253,8 +466,11 @@
   }
 
   var api = {
-    EX: EX, MODELS: MODELS, MM: MM,
-    alignStep: alignStep, run: run, heatFor: heatFor, quantile: quantile,
+    EX: EX, MODELS: MODELS, MM: MM, GRID: GRID,
+    alignStep: alignStep, alignTaker: alignTaker, takerFromCandles: takerFromCandles,
+    openLongFrac: openLongFrac, closeLongFrac: closeLongFrac,
+    nnls: nnls, corr: corr, bucketActual: bucketActual, calibrate: calibrate,
+    run: run, heatFor: heatFor, quantile: quantile,
     liqMap: liqMap, topZones: topZones, maxPain: maxPain,
     liqStats: liqStats, liqBuckets: liqBuckets, annualize: annualize, weightedFunding: weightedFunding
   };

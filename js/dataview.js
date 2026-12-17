@@ -23,17 +23,18 @@
   var RED = '#ef454a', GREEN = '#20b26c', GRAY = '#858b97', ACC = '#ff8a3d';
   var DEFAULT_COINS = ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'ADA', 'SUI', 'LINK', 'AVAX', 'LTC', 'TRX', 'DOT', 'PEPE', 'NEAR'];
 
+  // n：總共抓幾根（含前面的暖機段），warm：暖機根數（只用來累積倉位，不畫出來）
   var MAPR = {
-    '1d':  { per: '5m',  n: 288, label: '1天' },
-    '3d':  { per: '15m', n: 288, label: '3天' },
-    '7d':  { per: '30m', n: 336, label: '7天' },
-    '14d': { per: '1h',  n: 336, label: '14天' },
-    '30d': { per: '4h',  n: 180, label: '30天' }
+    '1d':  { per: '5m',  n: 432,  warm: 144, label: '1天' },
+    '3d':  { per: '5m',  n: 1152, warm: 288, label: '3天' },
+    '7d':  { per: '15m', n: 864,  warm: 192, label: '7天' },
+    '14d': { per: '30m', n: 864,  warm: 192, label: '14天' },
+    '30d': { per: '1h',  n: 720,  warm: 0,   label: '30天' }
   };
   var OIR = { '1d': { per: '5m', n: 288, label: '1天' }, '7d': { per: '1h', n: 168, label: '7天' }, '30d': { per: '4h', n: 180, label: '30天' } };
   var PERS = [['5m', '5分'], ['15m', '15分'], ['1h', '1時'], ['4h', '4時'], ['1d', '日']];
 
-  var DEF = { tab: 'overview', coin: 'BTC', exs: { binance: true, okx: true, bybit: true }, range: '7d', model: 'std', mapColor: 'ex', zoom: 10,
+  var DEF = { tab: 'overview', coin: 'BTC', exs: { binance: true, okx: true, bybit: true }, range: '7d', model: 'auto', mv: 0, mapColor: 'ex', zoom: 10,
     heatQ: 'mid', lsKind: 'topPos', per: '1h', oiRange: '7d', fundMode: 'rate', sort: 'vol', liqWin: 24, liqMin: 0, optCcy: 'BTC', optExp: '' };
   var ui = load();
   function load() {
@@ -45,6 +46,13 @@
     if (!TABS.some(function (t) { return t[0] === out.tab; })) out.tab = 'overview';
     if (!MAPR[out.range]) out.range = '7d';
     if (!OIR[out.oiRange]) out.oiRange = '7d';
+    // 3.3：清算模型預設改成「自動校正」。舊版存的是預設的「標準」就換掉，自己選過其他的就不動
+    if (!(out.mv >= 1)) {
+      if (out.model === 'std') out.model = 'auto';
+      out.mv = 1;
+      try { localStorage.setItem(UIKEY, JSON.stringify(out)); } catch (e) {}
+    }
+    if (!window.LiqModel || !window.LiqModel.MODELS[out.model]) out.model = 'auto';
     return out;
   }
   function save() { try { localStorage.setItem(UIKEY, JSON.stringify(ui)); } catch (e) {} }
@@ -762,6 +770,12 @@
   };
 
   /* ======================= 清算模型資料 ======================= */
+  // 每根 K 線的主動買入比例：幣安 K 線本身就有（第 10 欄），拿不到才用幣安／OKX 的主動買賣量歷史
+  function takerFor(ex, coin, rg, cd, times, tf) {
+    if (ex === 'binance' && cd.src === 'binance' && cd.rows.some(function (k) { return k.tb > 0; })) return Promise.resolve(M.takerFromCandles(cd.rows));
+    if (ex === 'bybit') return Promise.resolve(null);
+    return D.takerHist(ex, coin, rg.per, rg.n).then(function (rows) { return M.alignTaker(rows, times, tf); }).catch(function () { return null; });
+  }
   function modelData(coin, rangeKey) {
     var key = coin + '|' + rangeKey;
     var c = st.raw[key];
@@ -769,7 +783,7 @@
     var rg = MAPR[rangeKey];
     var p = D.perpCandles(coin, rg.per, rg.n).then(function (cd) {
       var times = cd.rows.map(function (k) { return k.time; }), tf = D.PER[rg.per].s;
-      var errs = {};
+      var errs = {}, taker = {};
       var jobs = EXS.map(function (e) {
         return Promise.all([
           D.oiHist(e, coin, rg.per, rg.n),
@@ -778,12 +792,17 @@
           return { oi: M.alignStep(r[0], times, tf), lf: M.alignStep(r[1].map(function (x) { return { t: x.t, v: x.long }; }), times, tf), n: r[0].length };
         }).catch(function (er) { errs[e] = er.message || '拿不到'; return null; });
       });
-      return Promise.all(jobs).then(function (rs) {
+      var tjobs = EXS.map(function (e) { return takerFor(e, coin, rg, cd, times, tf).then(function (a) { if (a && a.some(function (v) { return v != null; })) taker[e] = a; }); });
+      return Promise.all([Promise.all(jobs), Promise.all(tjobs)]).then(function (both) {
+        var rs = both[0];
         var oi = {}, lf = {}, approx = {};
         rs.forEach(function (x, i) { if (x) { oi[EXS[i]] = x.oi; lf[EXS[i]] = x.lf; } });
+        // 沒有自己主動買賣量的交易所（Bybit）用幣安的，幣安也沒有就用 OKX 的
+        var takerAll = taker.binance || taker.okx || null;
+        var done = function () { return { candles: cd.rows, src: cd.src, oi: oi, lf: lf, taker: taker, takerAll: takerAll, errs: errs, per: rg.per, warm: rg.warm, tf: tf, approx: approx }; };
         var have = Object.keys(oi);
         var miss = EXS.filter(function (e) { return !oi[e]; });
-        if (!miss.length || !have.length) return { candles: cd.rows, src: cd.src, oi: oi, lf: lf, errs: errs, per: rg.per, approx: approx };
+        if (!miss.length || !have.length) return done();
         // 拿不到持倉歷史的交易所：用它「目前」的持倉，照拿得到的交易所的持倉走勢等比例推回去（較粗略，會標示）
         return D.coinNow(coin).then(function (now) {
           var n = times.length, ref = new Array(n), last = NaN;
@@ -801,23 +820,69 @@
             lf[e] = lf[have[0]];
             approx[e] = true;
           });
-          return { candles: cd.rows, src: cd.src, oi: oi, lf: lf, errs: errs, per: rg.per, approx: approx };
-        }, function () { return { candles: cd.rows, src: cd.src, oi: oi, lf: lf, errs: errs, per: rg.per, approx: approx }; });
+          return done();
+        }, done);
       });
     });
     st.raw[key] = { t: Date.now(), p: p };
     p.catch(function () { if (st.raw[key] && st.raw[key].p === p) delete st.raw[key]; });
     return p;
   }
+  /* 校正用的真實爆倉：本機收集的（記憶體＋IndexedDB 48 小時）＋ OKX 公開的爆倉歷史。
+   * 只拿「有在收集」的時段比對（cpwa:liqcov），沒連上的時段不會被當成沒有爆倉。 */
+  function actualLiqs(coin) {
+    var DB = window.FlowDB;
+    var since = Date.now() - 48 * 3600e3;
+    var fromDb = DB && DB.getAllLiqs ? DB.getAllLiqs(since).catch(function () { return []; }) : Promise.resolve([]);
+    var fromOkx = D.okxLiqHist(coin, 10).catch(function () { return []; });
+    return Promise.all([fromDb, fromOkx]).then(function (r) {
+      var seen = {}, recs = [];
+      function add(x) {
+        var base = x.base || (x.pair || '').split('/')[0];
+        if (base !== coin || !(x.p > 0) || !(x.q > 0) || !x.ex) return;
+        var id = x.ex + '|' + x.t + '|' + x.p + '|' + x.q;
+        if (seen[id]) return;
+        seen[id] = 1;
+        recs.push({ t: +x.t, ex: x.ex, side: x.side, usd: x.p * x.q });
+      }
+      (r[0] || []).forEach(add);
+      D.liq.recs.forEach(add);
+      (r[1] || []).forEach(add);
+      var cov = D.liq.coverage() || {}, cover = {};
+      EXS.forEach(function (e) { cover[e] = Array.isArray(cov[e]) ? cov[e].slice() : []; });
+      // Bybit 只有訂閱的幣種才有在收
+      if ((cov.bybitSyms || []).indexOf(coin) < 0) cover.bybit = [];
+      // OKX 公開歷史：最早一筆到最新一筆之間是完整的
+      var okx = r[1] || [];
+      if (okx.length > 1) {
+        var t0 = Infinity, t1 = -Infinity;
+        okx.forEach(function (x) { if (x.t < t0) t0 = x.t; if (x.t > t1) t1 = x.t; });
+        cover.okx.push([t0, Math.max(t1, Date.now() - 60000)]);
+      }
+      return { recs: recs, cover: cover };
+    });
+  }
   function modelRun(coin, rangeKey, model) {
     var key = coin + '|' + rangeKey + '|' + model;
     return modelData(coin, rangeKey).then(function (dd) {
       var c = st.res[key];
       if (c && c.dd === dd) return c.res;
-      var res = M.run({ candles: dd.candles, oi: dd.oi, longFrac: dd.lf, model: model, bins: 240 });
-      if (res) { res.dd = dd; }
-      st.res[key] = { dd: dd, res: res };
-      return res;
+      var base = { candles: dd.candles, oi: dd.oi, taker: dd.taker, takerAll: dd.takerAll, longFrac: dd.lf, bins: 240 };
+      var finish = function (tiers, cal) {
+        var o = {}; for (var k in base) o[k] = base[k];
+        o.warm = dd.warm || 0;
+        if (tiers) o.tiers = tiers; else o.model = model;
+        var res = M.run(o);
+        if (res) { res.dd = dd; res.cal = cal || null; res.model = model; }
+        st.res[key] = { dd: dd, res: res };
+        return res;
+      };
+      if (model !== 'auto') return finish(null);
+      return actualLiqs(coin).then(function (act) {
+        var bucket = M.bucketActual(act.recs, dd.candles.map(function (k) { return k.time; }), dd.tf, act.cover);
+        var cal = M.calibrate(base, bucket, M.MODELS.std.tiers);
+        return finish(cal.tiers, cal);
+      }, function () { return finish(M.MODELS.std.tiers, { ok: false, reason: 'few', n: 0 }); });
     });
   }
   function modelCtl(extra) {
@@ -828,14 +893,32 @@
     onSeg('md-r', function (v) { ui.range = v; save(); render(); });
     onSel('md-m', function (v) { ui.model = v; save(); render(); });
   }
+  function pctTxt(v) { return Math.round(v * 100) + '%'; }
   function modelNote(res) {
     var dd = res.dd;
     var used = exsOn().filter(function (e) { return res.used.indexOf(e) >= 0; });
     var bad = exsOn().filter(function (e) { return res.used.indexOf(e) < 0; });
-    return '<p class="dv-note">' + estBadge() + ' 這是用三家公開的未平倉量變化、多空比和假設的槓桿分佈推算出來的，不是交易所公布的真實強平單。顏色越亮代表那個價位「估計」堆積的強平金額越多，價格碰到後就當作已清算。' +
+    var tiersTxt = res.tiers.map(function (t) { return t.lev + 'x ' + pctTxt(t.w); }).join('、');
+    var tk = used.map(function (e) {
+      var u = res.takerUsed[e] || 0;
+      var own = dd.taker && dd.taker[e];
+      return EXN[e] + (u > 0 ? ' ' + pctTxt(u) + (own ? '' : '（借用' + (dd.taker.binance ? '幣安' : 'OKX') + '的）') : ' 沒有');
+    }).join('、');
+    var cal = '';
+    if (res.model === 'auto' && res.cal) {
+      var C = res.cal;
+      if (C.ok) cal = '槓桿分佈已用本機收集到的 ' + C.n + ' 筆真實爆倉自動校正（和真實爆倉的吻合度從 ' + (isFinite(C.rPrior) ? C.rPrior.toFixed(2) : '—') + ' 提高到 ' + (isFinite(C.rMix) ? C.rMix.toFixed(2) : C.rFit.toFixed(2)) + '，1 代表完全吻合）。';
+      else if (C.reason === 'weak') cal = '用 ' + C.n + ' 筆真實爆倉比對過，但和模型的吻合度太低（' + (isFinite(C.rFit) ? C.rFit.toFixed(2) : '—') + '），校正結果不可靠，先沿用標準分佈。';
+      else if (C.reason === 'nogain') cal = '用 ' + C.n + ' 筆真實爆倉比對過，校正沒有比標準分佈更吻合，所以先沿用標準分佈。';
+      else cal = '本機收集到的真實爆倉還不夠（這個幣、這段時間 ' + (C.n || 0) + ' 筆，至少要 15 筆），先用標準分佈。讓「爆倉」頁開著多收集一陣子，就會自動校正。';
+    }
+    return '<p class="dv-note">' + estBadge() + ' 這是用三家公開的未平倉量變化、主動買賣量、多空比和槓桿分佈推算出來的，不是交易所公布的真實強平單。顏色越亮代表那個價位「估計」堆積的強平金額越多，價格碰到後就當作已清算。' +
       '使用：' + (used.length ? used.map(function (e) { return EXN[e] + (dd.approx && dd.approx[e] ? '（持倉歷史拿不到，改用它目前的持倉、照其他家的走勢等比例推回去，比較粗略）' : ''); }).join('、') : '無') + '。' +
       (bad.length ? '沒算進去：' + bad.map(function (e) { return EXN[e] + (dd.errs[e] ? '（' + esc(dd.errs[e]) + '）' : ''); }).join('、') + '。' : '') +
-      (dd.src !== 'binance' ? '價格來自 ' + (EXN[dd.src] || '幣安現貨') + '。' : '') + '模型從區間第一根 K 線開始累積，所以越早開的倉位越可能漏掉。</p>';
+      (dd.src !== 'binance' ? '價格來自 ' + (EXN[dd.src] || '幣安現貨') + '。' : '') + '</p>' +
+      '<p class="dv-note">新開倉分多空：用每根 K 線的主動買入比例（' + tk + '的 K 線有資料），沒有的才用多空帳戶比。持倉減少時，先扣掉那根 K 線估計已清算的部分，剩下的依價格走向判斷是多單還是空單在平。' +
+      '槓桿分佈：' + tiersTxt + '。' + cal +
+      (dd.warm ? '畫面前面另外多抓了一段只用來累積倉位，' : '') + '越早開的倉位還是越可能漏掉。</p>';
   }
 
   /* ======================= 清算地圖（聚合） ======================= */
@@ -913,7 +996,7 @@
       var q = { low: 0.995, mid: 0.98, high: 0.93 }[ui.heatQ] || 0.98;
       var vmax = M.quantile(mat, q) || 1;
       var img = heatImage(mat, res.n, res.bins, vmax);
-      var c = res.dd.candles;
+      var c = res.dd.candles.slice(res.warm || 0);
       var prec = precFor(c[c.length - 1].close);
       var chart = lw(el, { layout: { background: { type: 'solid', color: '#0d0e12' }, textColor: '#a9aeb8', fontSize: 11, attributionLogo: false }, grid: { vertLines: { visible: false }, horzLines: { color: 'rgba(255,255,255,0.04)' } } });
       var s = chart.addSeries(LWC.CandlestickSeries, { upColor: '#e8eaee', downColor: '#5b616c', borderUpColor: '#e8eaee', borderDownColor: '#5b616c', wickUpColor: '#c9ccd2', wickDownColor: '#5b616c', priceFormat: pf(prec) });

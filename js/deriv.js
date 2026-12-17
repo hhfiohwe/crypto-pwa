@@ -85,17 +85,42 @@
     return more(null);
   }
 
+  // 幣安 futures/data 一次最多 500 筆、只保留最近 30 天：用 endTime 往前翻
+  function binPaged(url, need) {
+    var all = [], pages = 0, oldestOk = Date.now() - 30 * 86400000;
+    function more(end) {
+      return get(url + '&limit=' + Math.min(500, need - all.length) + (end ? '&endTime=' + end : ''), 60000).then(binArr).then(function (rows) {
+        pages++;
+        all = rows.concat(all);
+        var first = rows.length ? +rows[0].timestamp : 0;
+        if (rows.length >= 2 && all.length < need && pages < 6 && first - 1 > oldestOk) return more(first - 1);
+        return all;
+      });
+    }
+    return more(0);
+  }
+
   /* ---------- 永續合約 K 線（清算模型、基差用） ---------- */
   function perpCandles(base, per, n, prefer) {
     var P = PER[per];
     var tries = {
       binance: function () {
         return get(BF + '/fapi/v1/klines?symbol=' + sym('binance', base) + '&interval=' + P.b + '&limit=' + Math.min(1500, n), 30000).then(binArr).then(function (rows) {
-          return rows.map(function (k) { return { time: Math.floor(k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }; });
+          return rows.map(function (k) { return { time: Math.floor(k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5], tb: +k[9] }; });
         });
       },
       bybit: function () {
-        return get(BYBIT + '/v5/market/kline?category=linear&symbol=' + sym('bybit', base) + '&interval=' + P.yk + '&limit=' + Math.min(1000, n), 30000).then(bybitList).then(function (rows) {
+        // Bybit 一次最多 1000 根，超過就用 end 往前翻
+        var all = [], pages = 0;
+        function more(end) {
+          return get(BYBIT + '/v5/market/kline?category=linear&symbol=' + sym('bybit', base) + '&interval=' + P.yk + '&limit=' + Math.min(1000, n - all.length) + (end ? '&end=' + end : ''), 30000).then(bybitList).then(function (rows) {
+            pages++;
+            all = all.concat(rows);
+            if (rows.length && all.length < n && pages < 3) return more(+rows[rows.length - 1][0] - 1);
+            return all;
+          });
+        }
+        return more(0).then(function (rows) {
           return rows.map(function (k) { return { time: Math.floor(+k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4], volume: +k[5] }; }).reverse();
         });
       },
@@ -136,12 +161,12 @@
   function oiHist(ex, base, per, n) {
     var P = PER[per];
     if (ex === 'binance') {
-      return get(BF + '/futures/data/openInterestHist?symbol=' + sym(ex, base) + '&period=' + P.b + '&limit=' + Math.min(500, n), 60000).then(binArr).then(function (rows) {
+      return binPaged(BF + '/futures/data/openInterestHist?symbol=' + sym(ex, base) + '&period=' + P.b, n).then(function (rows) {
         return dedupeT(rows.map(function (r) { return { t: Math.floor(r.timestamp / 1000), v: +r.sumOpenInterest, usd: +r.sumOpenInterestValue }; }));
       });
     }
     if (ex === 'okx') {
-      return okxPaged(OKX + '/api/v5/rubik/stat/contracts/open-interest-history?instId=' + sym(ex, base) + '&period=' + P.o + '&limit=100', 'end', n, Math.min(6, Math.ceil(n / 100)), function (r) { return r[0]; }).then(function (rows) {
+      return okxPaged(OKX + '/api/v5/rubik/stat/contracts/open-interest-history?instId=' + sym(ex, base) + '&period=' + P.o + '&limit=100', 'end', n, Math.min(12, Math.ceil(n / 100)), function (r) { return r[0]; }).then(function (rows) {
         return dedupeT(rows.map(function (r) { return { t: Math.floor(+r[0] / 1000), v: +r[2], usd: +r[3] }; }));
       });
     }
@@ -153,7 +178,7 @@
         pages++;
         all = all.concat(rows);
         var cur = j.result.nextPageCursor;
-        if (cur && rows.length && all.length < n && pages < 4) return more(cur);
+        if (cur && rows.length && all.length < n && pages < 8) return more(cur);
         return all;
       });
     }
@@ -171,13 +196,13 @@
     if (RATIO_SUPPORT[ex].indexOf(kind) < 0) return Promise.reject(err('這家沒有公開這項資料'));
     if (ex === 'binance') {
       var path = { global: 'globalLongShortAccountRatio', topAcc: 'topLongShortAccountRatio', topPos: 'topLongShortPositionRatio' }[kind];
-      return get(BF + '/futures/data/' + path + '?symbol=' + sym(ex, base) + '&period=' + P.b + '&limit=' + Math.min(500, n), 60000).then(binArr).then(function (rows) {
+      return binPaged(BF + '/futures/data/' + path + '?symbol=' + sym(ex, base) + '&period=' + P.b, n).then(function (rows) {
         return dedupeT(rows.map(function (r) { return { t: Math.floor(r.timestamp / 1000), ratio: +r.longShortRatio, long: +r.longAccount }; }));
       });
     }
     if (ex === 'okx') {
       var op = { global: 'long-short-account-ratio-contract', topAcc: 'long-short-account-ratio-contract-top-trader', topPos: 'long-short-position-ratio-contract-top-trader' }[kind];
-      return okxPaged(OKX + '/api/v5/rubik/stat/contracts/' + op + '?instId=' + sym(ex, base) + '&period=' + P.o + '&limit=100', 'end', n, Math.min(5, Math.ceil(n / 100)), function (r) { return r[0]; }).then(function (rows) {
+      return okxPaged(OKX + '/api/v5/rubik/stat/contracts/' + op + '?instId=' + sym(ex, base) + '&period=' + P.o + '&limit=100', 'end', n, Math.min(12, Math.ceil(n / 100)), function (r) { return r[0]; }).then(function (rows) {
         return dedupeT(rows.map(function (r) { var x = +r[1]; return { t: Math.floor(+r[0] / 1000), ratio: x, long: x / (1 + x) }; }));
       });
     }
@@ -190,12 +215,12 @@
   function takerHist(ex, base, per, n) {
     var P = PER[per];
     if (ex === 'binance') {
-      return get(BF + '/futures/data/takerlongshortRatio?symbol=' + sym(ex, base) + '&period=' + P.b + '&limit=' + Math.min(500, n), 60000).then(binArr).then(function (rows) {
+      return binPaged(BF + '/futures/data/takerlongshortRatio?symbol=' + sym(ex, base) + '&period=' + P.b, n).then(function (rows) {
         return dedupeT(rows.map(function (r) { return { t: Math.floor(r.timestamp / 1000), buy: +r.buyVol, sell: +r.sellVol }; }));
       });
     }
     if (ex === 'okx') {
-      return okxPaged(OKX + '/api/v5/rubik/stat/taker-volume-contract?instId=' + sym(ex, base) + '&period=' + P.o + '&unit=0&limit=100', 'end', n, Math.min(5, Math.ceil(n / 100)), function (r) { return r[0]; }).then(function (rows) {
+      return okxPaged(OKX + '/api/v5/rubik/stat/taker-volume-contract?instId=' + sym(ex, base) + '&period=' + P.o + '&unit=0&limit=100', 'end', n, Math.min(12, Math.ceil(n / 100)), function (r) { return r[0]; }).then(function (rows) {
         return dedupeT(rows.map(function (r) { return { t: Math.floor(+r[0] / 1000), sell: +r[1], buy: +r[2] }; }));
       });
     }
@@ -504,6 +529,29 @@
   setInterval(monFlush, 10000);
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') monFlush(); });
 
+  /* 記錄三家爆倉推送「有連上」的時段（存在 localStorage 的 cpwa:liqcov，只留 48 小時）。
+   * 清算模型用真實爆倉校正時，只拿有連上的時段比對，沒連上的時段不會被當成「沒有爆倉」。 */
+  var COV_KEY = 'cpwa:liqcov';
+  function covLoad() {
+    try { var c = JSON.parse(localStorage.getItem(COV_KEY) || '{}'); return c && typeof c === 'object' ? c : {}; } catch (e) { return {}; }
+  }
+  function covTick() {
+    if (!mon.on) return;
+    var now = Date.now(), cov = covLoad(), keep = now - 48 * 3600000;
+    ['binance', 'okx', 'bybit'].forEach(function (ex) {
+      var arr = Array.isArray(cov[ex]) ? cov[ex].filter(function (x) { return Array.isArray(x) && x[1] > keep; }) : [];
+      if (mon.state[ex] === 'open') {
+        var last = arr[arr.length - 1];
+        if (last && last[1] >= now - 75000) last[1] = now;
+        else arr.push([now, now]);
+      }
+      cov[ex] = arr.slice(-200);
+    });
+    cov.bybitSyms = mon.ybSyms || cov.bybitSyms || [];
+    try { localStorage.setItem(COV_KEY, JSON.stringify(cov)); } catch (e) {}
+  }
+  setInterval(covTick, 30000);
+
   function monStart() {
     if (mon.on) return;
     mon.on = true;
@@ -523,7 +571,7 @@
     var sb = new Ex.ManagedSocket({
       url: BINANCE_FWS,
       buildUrl: function (u) { return u + '?streams=!forceOrder@arr'; },
-      onState: function (x) { mon.state.binance = x; },
+      onState: function (x) { mon.state.binance = x; if (x === 'open') setTimeout(covTick, 1000); },
       onMessage: function (m) {
         var o = m && m.data && m.data.o;
         if (!o || !/USDT$/.test(o.s || '')) return;
@@ -573,11 +621,13 @@
       ybSyms = list.filter(function (t) { return /USDT$/.test(t.symbol); })
         .sort(function (a, b) { return +b.turnover24h - +a.turnover24h; }).slice(0, 40).map(function (t) { return t.symbol; });
     }).catch(function () { ybSyms = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT', 'DOGEUSDT']; }).then(function () {
+      mon.ybSyms = ybSyms.map(function (s) { return s.replace(/USDT$/, ''); });
       if (mon.on && mon.socks[2] === sy) sy.start();
     });
   }
   function monStop() {
     if (!mon.on) return;
+    covTick();
     mon.on = false;
     monFlush();
     mon.socks.forEach(function (s) { s.stop(); });
@@ -605,6 +655,7 @@
       get recs() { return mon.recs; },
       get state() { return mon.state; },
       get startedAt() { return mon.startedAt; },
+      coverage: covLoad,
       onRec: function (fn) { mon.listeners.push(fn); },
       _add: monAdd
     },
