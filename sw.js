@@ -3,13 +3,14 @@
  * 更新時只換這裡的快取，不會動到你的自選清單、設定、警報、畫線或金鑰（那些存在 localStorage），
  * 也不會動到逐筆成交紀錄（存在 IndexedDB）。
  */
-var VERSION = '3.2.1';
+var VERSION = '3.3.0';
 var CACHE = 'cpwa-shell-' + VERSION;
 var SHELL = [
   './',
   './index.html',
   './manifest.webmanifest',
   './css/app.css',
+  './js/draw.js',
   './js/store.js',
   './js/indicators.js',
   './js/exchanges.js',

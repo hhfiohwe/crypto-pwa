@@ -1,4 +1,4 @@
-/* 3.0 指標庫：60 多種技術指標，加上「自訂公式」指標。
+/* 3.0 指標庫：60 多種技術指標，加上「自訂公式」指標。3.3 再補上 TradingView 內建和 ATAS 的指標（共 140 多種）。
  * 所有計算都在這支檔案，不連網路。缺值一律用 NaN（畫圖時會自動略過）。
  * 自訂公式用自己寫的解析器計算，不會把使用者輸入的文字當成程式碼執行（沒有 eval / new Function）。
  */
@@ -173,9 +173,10 @@
   /* ---------- 輸入資料 ---------- */
   // candles: [{time, open, high, low, close, volume}]
   function prep(candles) {
-    var c = { t: [], o: [], h: [], l: [], c: [], v: [], hl2: [], hlc3: [], ohlc4: [], n: candles.length };
+    var c = { t: [], o: [], h: [], l: [], c: [], v: [], bv: [], hl2: [], hlc3: [], ohlc4: [], n: candles.length };
     candles.forEach(function (k) {
       c.t.push(k.time); c.o.push(k.open); c.h.push(k.high); c.l.push(k.low); c.c.push(k.close); c.v.push(k.volume || 0);
+      c.bv.push(typeof k.buyVol === 'number' && isFinite(k.buyVol) ? k.buyVol : NaN);
       c.hl2.push((k.high + k.low) / 2); c.hlc3.push((k.high + k.low + k.close) / 3); c.ohlc4.push((k.open + k.high + k.low + k.close) / 4);
     });
     return c;
@@ -229,11 +230,11 @@
     envelope: { name: '均線包絡 Envelope', cat: 'band', overlay: true, src: true, params: [LEN(20), P('pct', '寬度 %', 10, 0.1, 100, 0.1)], outputs: [{ n: '中' }, { n: '上' }, { n: '下' }], calc: function (c, p, s) {
       var m = sma(s, p.len); return [m, m.map(function (v) { return v * (1 + p.pct / 100); }), m.map(function (v) { return v * (1 - p.pct / 100); })];
     } },
-    vwap: { name: '成交量加權平均價 VWAP', cat: 'band', overlay: true, params: [P('mult', '通道倍數（0 = 不畫）', 0, 0, 5, 0.5)], outputs: [{ n: 'VWAP' }, { n: '上', sparse: true }, { n: '下', sparse: true }], calc: function (c, p) {
+    vwap: { name: '成交量加權平均價 VWAP', cat: 'band', overlay: true, params: [P('mult', '通道倍數（0 = 不畫）', 0, 0, 5, 0.5), P('per', '重置（1 日、2 週、3 月）', 1, 1, 3)], outputs: [{ n: 'VWAP' }, { n: '上', sparse: true }, { n: '下', sparse: true }], calc: function (c, p) {
       // 每天（UTC 0 點，與 TradingView 加密貨幣相同）重新起算
       var out = arr(c.n), up = arr(c.n), dn = arr(c.n), day = null, pv = 0, vv = 0, pv2 = 0;
       for (var i = 0; i < c.n; i++) {
-        var d = Math.floor(c.t[i] / 86400);
+        var d = periodKey(c.t[i], p.per || 1);
         if (d !== day) { day = d; pv = 0; vv = 0; pv2 = 0; }
         var tp = c.hlc3[i], v = c.v[i];
         pv += tp * v; vv += v; pv2 += tp * tp * v;
@@ -493,8 +494,610 @@
     return o;
   }
 
+  /* ======================================================================
+   * 3.3 新增：TradingView 內建指標和 ATAS 指標（補齊原本沒有的）
+   * 只用圖上已下載的 K 線計算。需要逐筆成交、掛單簿或別的商品資料的指標沒有做（見 README）。
+   * ====================================================================== */
+  function rollMedian(x, n) {
+    n = len(n); var out = arr(x.length);
+    for (var i = n - 1; i < x.length; i++) {
+      var w = []; for (var j = i - n + 1; j <= i; j++) { if (!ok(x[j])) { w = null; break; } w.push(x[j]); }
+      if (!w) continue;
+      w.sort(function (a, b) { return a - b; });
+      out[i] = n % 2 ? w[(n - 1) / 2] : (w[n / 2 - 1] + w[n / 2]) / 2;
+    }
+    return out;
+  }
+  // 主動買量：幣安有真的主動買量；沒有時用 K 線收盤位置估算（收在越高，買量算越多）
+  function buyVol(c) {
+    var out = arr(c.n), est = 0;
+    for (var i = 0; i < c.n; i++) {
+      var b = c.bv ? c.bv[i] : NaN;
+      if (ok(b)) { out[i] = b; continue; }
+      var r = c.h[i] - c.l[i];
+      out[i] = c.v[i] * (r > 0 ? (c.c[i] - c.l[i]) / r : 0.5); est++;
+    }
+    out.est = est;
+    return out;
+  }
+  function dmi(c, n) {
+    var pdm = arr(c.n, 0), mdm = arr(c.n, 0);
+    for (var i = 1; i < c.n; i++) {
+      var u = c.h[i] - c.h[i - 1], d = c.l[i - 1] - c.l[i];
+      pdm[i] = u > d && u > 0 ? u : 0; mdm[i] = d > u && d > 0 ? d : 0;
+    }
+    var tr = rma(trueRange(c), n), pp = rma(pdm, n), mm = rma(mdm, n);
+    var pdi = pp.map(function (v, i) { return tr[i] ? 100 * v / tr[i] : NaN; }), mdi = mm.map(function (v, i) { return tr[i] ? 100 * v / tr[i] : NaN; });
+    var dx = pdi.map(function (v, i) { var s2 = v + mdi[i]; return ok(s2) ? (s2 ? 100 * Math.abs(v - mdi[i]) / s2 : 0) : NaN; });
+    return { pdi: pdi, mdi: mdi, adx: rma(dx, n) };
+  }
+  function cciOf(s, n) {
+    n = len(n); var m = sma(s, n), out = arr(s.length);
+    for (var i = n - 1; i < s.length; i++) {
+      if (!ok(m[i])) continue;
+      var md = 0; for (var j = 0; j < n; j++) md += Math.abs(s[i - j] - m[i]); md /= n;
+      out[i] = md ? (s[i] - m[i]) / (0.015 * md) : 0;
+    }
+    return out;
+  }
+  // 滾動的相關係數（跟 K 線序號），也就是趨勢強度
+  function corrIdx(x, n) {
+    n = len(n); var out = arr(x.length);
+    for (var i = n - 1; i < x.length; i++) {
+      var sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, bad = false;
+      for (var j = 0; j < n; j++) {
+        var y = x[i - n + 1 + j]; if (!ok(y)) { bad = true; break; }
+        sx += j; sy += y; sxx += j * j; syy += y * y; sxy += j * y;
+      }
+      if (bad) continue;
+      var cv = n * sxy - sx * sy, d = Math.sqrt((n * sxx - sx * sx) * (n * syy - sy * sy));
+      out[i] = d ? cv / d : 0;
+    }
+    return out;
+  }
+  function slopeOf(x, n) {
+    n = len(n); var out = arr(x.length);
+    for (var i = n - 1; i < x.length; i++) {
+      var sx = 0, sy = 0, sxx = 0, sxy = 0, bad = false;
+      for (var j = 0; j < n; j++) { var y = x[i - n + 1 + j]; if (!ok(y)) { bad = true; break; } sx += j; sy += y; sxx += j * j; sxy += j * y; }
+      if (bad) continue;
+      var d = n * sxx - sx * sx; out[i] = d ? (n * sxy - sx * sy) / d : 0;
+    }
+    return out;
+  }
+  // 依時間分段（日、週、月，UTC）：回傳每根 K 線所在的段落編號
+  function periodKey(t, kind) {
+    if (kind === 2) return Math.floor((t - 4 * 86400) / 604800); // 週一開始
+    if (kind === 3) { var d = new Date(t * 1000); return d.getUTCFullYear() * 12 + d.getUTCMonth(); }
+    return Math.floor(t / 86400);
+  }
+  function autoPeriod(ctx) { var tf = ctx.tfSec || 3600; return tf >= 86400 * 7 ? 3 : tf >= 86400 ? 2 : 1; }
+  // 找轉折點（左右各 n 根都比它低/高）
+  function pivotsOf(x, left, right, hi) {
+    var out = arr(x.length);
+    for (var i = left; i < x.length - right; i++) {
+      var v = x[i], okp = ok(v);
+      for (var j = i - left; okp && j <= i + right; j++) { if (j === i) continue; if (hi ? x[j] >= v && (j > i || x[j] > v) : x[j] <= v && (j > i || x[j] < v)) okp = false; }
+      if (okp) out[i] = v;
+    }
+    return out;
+  }
+  function zzPivots(c, dev) {
+    var piv = []; if (!c.n) return piv;
+    var dir = 0, ei = 0, ev = c.c[0];
+    for (var i = 1; i < c.n; i++) {
+      if (dir >= 0 && c.h[i] >= ev) { ev = c.h[i]; ei = i; if (!dir) dir = 1; }
+      if (dir <= 0 && c.l[i] <= ev) { ev = c.l[i]; ei = i; if (!dir) dir = -1; }
+      if (dir === 1 && c.l[i] < ev * (1 - dev / 100)) { piv.push({ i: ei, v: ev }); dir = -1; ev = c.l[i]; ei = i; }
+      else if (dir === -1 && c.h[i] > ev * (1 + dev / 100)) { piv.push({ i: ei, v: ev }); dir = 1; ev = c.h[i]; ei = i; }
+    }
+    piv.push({ i: ei, v: ev, open: true });
+    return piv;
+  }
+  function stcOf(s, cyc, fast, slow) {
+    var m = sub(ema(s, fast), ema(s, slow)), f = 0.5;
+    var st1 = stochOf(m, cyc), pf = arr(s.length), prev = NaN;
+    for (var i = 0; i < s.length; i++) { if (!ok(st1[i])) continue; prev = ok(prev) ? prev + f * (st1[i] - prev) : st1[i]; pf[i] = prev; }
+    var st2 = stochOf(pf, cyc), out = arr(s.length); prev = NaN;
+    for (i = 0; i < s.length; i++) { if (!ok(st2[i])) continue; prev = ok(prev) ? prev + f * (st2[i] - prev) : st2[i]; out[i] = prev; }
+    return out;
+  }
+  // 艾勒斯超級平滑（二階濾波）
+  function superSmooth(x, n) {
+    n = len(n); var a1 = Math.exp(-1.414 * Math.PI / n), b1 = 2 * a1 * Math.cos(1.414 * Math.PI / n);
+    var c2 = b1, c3 = -a1 * a1, c1 = 1 - c2 - c3, out = arr(x.length);
+    for (var i = 0; i < x.length; i++) {
+      if (!ok(x[i])) continue;
+      if (i < 2 || !ok(out[i - 1]) || !ok(out[i - 2]) || !ok(x[i - 1])) { out[i] = x[i]; continue; }
+      out[i] = c1 * (x[i] + x[i - 1]) / 2 + c2 * out[i - 1] + c3 * out[i - 2];
+    }
+    return out;
+  }
+  function rsiOf(x, n) { return rsi(x, n); }
+
+  var MA_KIND = P('kind', '均線種類（1 SMA、2 EMA、3 WMA、4 RMA）', 1, 1, 4);
+  function maOf(kind, s, n, v) { return kind === 2 ? ema(s, n) : kind === 3 ? wma(s, n) : kind === 4 ? rma(s, n) : sma(s, n); }
+
+  var MORE = {
+    /* ----- 均線 ----- */
+    zlema: { name: '零延遲均線 ZLEMA', cat: 'ma', overlay: true, src: true, params: [LEN(20)], outputs: [{ n: 'ZLEMA' }], calc: function (c, p, s) {
+      var lag = Math.floor((len(p.len) - 1) / 2); return [ema(s.map(function (v, i) { return i >= lag ? 2 * v - s[i - lag] : NaN; }), p.len)];
+    } },
+    t3: { name: 'T3 均線（Tillson）', cat: 'ma', overlay: true, src: true, params: [LEN(5), P('vf', '量因子', 0.7, 0, 1, 0.05)], outputs: [{ n: 'T3' }], calc: function (c, p, s) {
+      var a = p.vf, e1 = ema(s, p.len), e2 = ema(e1, p.len), e3 = ema(e2, p.len), e4 = ema(e3, p.len), e5 = ema(e4, p.len), e6 = ema(e5, p.len);
+      var c1 = -a * a * a, c2 = 3 * a * a + 3 * a * a * a, c3 = -6 * a * a - 3 * a - 3 * a * a * a, c4 = 1 + 3 * a + a * a * a + 3 * a * a;
+      return [e6.map(function (v, i) { return c1 * v + c2 * e5[i] + c3 * e4[i] + c4 * e3[i]; })];
+    } },
+    vidya: { name: '可變動態均線 VIDYA', cat: 'ma', overlay: true, src: true, params: [LEN(14)], outputs: [{ n: 'VIDYA' }], calc: function (c, p, s) {
+      var n = len(p.len), al = 2 / (n + 1), ch = change(s), up = sum(ch.map(function (v) { return v > 0 ? v : 0; }), n), dn = sum(ch.map(function (v) { return v < 0 ? -v : 0; }), n);
+      var out = arr(s.length), prev = NaN;
+      for (var i = 0; i < s.length; i++) {
+        var t = up[i] + dn[i]; if (!ok(t) || !ok(s[i])) continue;
+        var k = t ? Math.abs((up[i] - dn[i]) / t) : 0;
+        prev = ok(prev) ? al * k * s[i] + (1 - al * k) * prev : s[i]; out[i] = prev;
+      }
+      return [out];
+    } },
+    frama: { name: '分形自適應均線 FRAMA', cat: 'ma', overlay: true, params: [LEN(16)], outputs: [{ n: 'FRAMA' }], calc: function (c, p) {
+      var n = Math.max(2, Math.round(len(p.len) / 2) * 2), h = n / 2, out = arr(c.n), prev = NaN;
+      for (var i = 0; i < c.n; i++) {
+        if (i < n - 1) continue;
+        var hh = function (a, b) { var m = -Infinity; for (var j = a; j <= b; j++) m = Math.max(m, c.h[j]); return m; };
+        var ll = function (a, b) { var m = Infinity; for (var j = a; j <= b; j++) m = Math.min(m, c.l[j]); return m; };
+        var n1 = (hh(i - h + 1, i) - ll(i - h + 1, i)) / h, n2 = (hh(i - n + 1, i - h) - ll(i - n + 1, i - h)) / h, n3 = (hh(i - n + 1, i) - ll(i - n + 1, i)) / n;
+        var dim = n1 > 0 && n2 > 0 && n3 > 0 ? (Math.log(n1 + n2) - Math.log(n3)) / Math.log(2) : 1;
+        var a = Math.max(0.01, Math.min(1, Math.exp(-4.6 * (dim - 1))));
+        prev = ok(prev) ? a * c.hl2[i] + (1 - a) * prev : c.hl2[i]; out[i] = prev;
+      }
+      return [out];
+    } },
+    trima: { name: '三角均線 TRIMA', cat: 'ma', overlay: true, src: true, params: [LEN(20)], outputs: [{ n: 'TRIMA' }], calc: function (c, p, s) {
+      var n = len(p.len); return [sma(sma(s, Math.ceil(n / 2)), Math.floor(n / 2) + 1)];
+    } },
+    macross: { name: '均線交叉 MA Cross', cat: 'ma', overlay: true, src: true, params: [P('fast', '短均線', 9), P('slow', '長均線', 21), MA_KIND], outputs: [{ n: '短' }, { n: '長' }, { n: '交叉', t: 'dots' }], calc: function (c, p, s) {
+      var a = maOf(p.kind, s, p.fast), b = maOf(p.kind, s, p.slow);
+      return [a, b, a.map(function (v, i) { return i && ok(v) && ok(b[i]) && ok(a[i - 1]) && ok(b[i - 1]) && (v - b[i]) * (a[i - 1] - b[i - 1]) < 0 ? v : NaN; })];
+    } },
+    maribbon: { name: '均線帶 MA Ribbon', cat: 'ma', overlay: true, src: true, params: [P('a', '均線 1', 20), P('b', '均線 2', 50), P('cc', '均線 3', 100), P('d', '均線 4', 200), MA_KIND], outputs: [{ n: 'MA1' }, { n: 'MA2' }, { n: 'MA3' }, { n: 'MA4' }], calc: function (c, p, s) {
+      return [maOf(p.kind, s, p.a), maOf(p.kind, s, p.b), maOf(p.kind, s, p.cc), maOf(p.kind, s, p.d)];
+    } },
+    gmma: { name: '顧比複合均線 GMMA', cat: 'ma', overlay: true, src: true, params: [], outputs: [3, 5, 8, 10, 12, 15, 30, 35, 40, 45, 50, 60].map(function (n) { return { n: (n < 30 ? '短' : '長') + n }; }), calc: function (c, p, s) {
+      return [3, 5, 8, 10, 12, 15, 30, 35, 40, 45, 50, 60].map(function (n) { return ema(s, n); });
+    } },
+    median: { name: '中位數 Median', cat: 'ma', overlay: true, src: true, srcDef: 'hl2', params: [LEN(3), P('atr', 'ATR 週期', 14), MULT(2)], outputs: [{ n: '中位數' }, { n: '上' }, { n: '下' }], calc: function (c, p, s) {
+      var m = rollMedian(s, p.len), a = atr(c, p.atr);
+      return [m, m.map(function (v, i) { return v + p.mult * a[i]; }), m.map(function (v, i) { return v - p.mult * a[i]; })];
+    } },
+    rvwap: { name: '滾動 VWAP（Rolling）', cat: 'ma', overlay: true, params: [P('len', '幾根 K 線', 50)], outputs: [{ n: '滾動 VWAP' }], calc: function (c, p) {
+      var pv = sum(c.hlc3.map(function (v, i) { return v * c.v[i]; }), p.len), vv = sum(c.v, p.len); return [div(pv, vv)];
+    } },
+    twap: { name: '時間加權平均價 TWAP', cat: 'ma', overlay: true, params: [P('per', '重置（1 日、2 週、3 月）', 1, 1, 3)], outputs: [{ n: 'TWAP' }], calc: function (c, p) {
+      var out = arr(c.n), k = null, s = 0, n = 0;
+      for (var i = 0; i < c.n; i++) { var kk = periodKey(c.t[i], p.per); if (kk !== k) { k = kk; s = 0; n = 0; } s += c.ohlc4[i]; n++; out[i] = s / n; }
+      return [out];
+    } },
+
+    /* ----- 通道 ----- */
+    mach: { name: '均線通道 MA Channel', cat: 'band', overlay: true, params: [LEN(20), MA_KIND], outputs: [{ n: '上' }, { n: '下' }], calc: function (c, p) { return [maOf(p.kind, c.h, p.len), maOf(p.kind, c.l, p.len)]; } },
+    lrc: { name: '線性迴歸通道', cat: 'band', overlay: true, src: true, params: [LEN(100), MULT(2, '標準差倍數')], outputs: [{ n: '中' }, { n: '上' }, { n: '下' }], calc: function (c, p, s) {
+      // 跟 TradingView 一樣只畫最近 N 根
+      var n = Math.min(len(p.len), s.length), m = arr(s.length), u = arr(s.length), d = arr(s.length);
+      if (n < 2) return [m, u, d];
+      var st = s.length - n, sx = 0, sy = 0, sxx = 0, sxy = 0;
+      for (var j = 0; j < n; j++) { var y = s[st + j]; if (!ok(y)) return [m, u, d]; sx += j; sy += y; sxx += j * j; sxy += j * y; }
+      var b = (n * sxy - sx * sy) / (n * sxx - sx * sx), a = (sy - b * sx) / n, e = 0;
+      for (j = 0; j < n; j++) e += Math.pow(s[st + j] - (a + b * j), 2);
+      var sd = Math.sqrt(e / n);
+      for (j = 0; j < n; j++) { var v = a + b * j; m[st + j] = v; u[st + j] = v + p.mult * sd; d[st + j] = v - p.mult * sd; }
+      return [m, u, d];
+    } },
+    stderrb: { name: '標準誤差通道', cat: 'band', overlay: true, src: true, params: [LEN(21), MULT(2)], outputs: [{ n: '中' }, { n: '上' }, { n: '下' }], calc: function (c, p, s) {
+      var n = len(p.len), m = linreg(s, n, 0), se = MORE.stderr.calc(c, { len: n }, s)[0];
+      return [m, m.map(function (v, i) { return v + p.mult * se[i]; }), m.map(function (v, i) { return v - p.mult * se[i]; })];
+    } },
+    pricech: { name: '價格通道 Price Channel', cat: 'band', overlay: true, params: [LEN(20)], outputs: [{ n: '上' }, { n: '下' }, { n: '中' }], calc: function (c, p) {
+      // 用前 N 根（不含這一根），突破時看得出來
+      var h = shift(highest(c.h, p.len), 1), l = shift(lowest(c.l, p.len), 1);
+      return [h, l, h.map(function (v, i) { return (v + l[i]) / 2; })];
+    } },
+    starc: { name: 'STARC 通道', cat: 'band', overlay: true, params: [LEN(6), P('atr', 'ATR 週期', 15), MULT(2)], outputs: [{ n: '中' }, { n: '上' }, { n: '下' }], calc: function (c, p) {
+      var m = sma(c.c, p.len), a = atr(c, p.atr); return [m, m.map(function (v, i) { return v + p.mult * a[i]; }), m.map(function (v, i) { return v - p.mult * a[i]; })];
+    } },
+    accband: { name: '加速通道 Acceleration Bands', cat: 'band', overlay: true, params: [LEN(20), P('f', '寬度係數', 4, 0.5, 20, 0.5)], outputs: [{ n: '中' }, { n: '上' }, { n: '下' }], calc: function (c, p) {
+      var k = p.f / 1000, up = arr(c.n), dn = arr(c.n);
+      for (var i = 0; i < c.n; i++) { var r = c.h[i] + c.l[i] ? (c.h[i] - c.l[i]) / (c.h[i] + c.l[i]) * 1000 : 0; up[i] = c.h[i] * (1 + 2 * r * k); dn[i] = c.l[i] * (1 - 2 * r * k); }
+      return [sma(c.c, p.len), sma(up, p.len), sma(dn, p.len)];
+    } },
+    bbtrend: { name: '布林趨勢 BBTrend', cat: 'band', params: [P('a', '短週期', 20), P('b', '長週期', 50), MULT(2)], outputs: [{ n: 'BBTrend', t: 'hist' }], levels: [0], calc: function (c, p) {
+      var m1 = sma(c.c, p.a), d1 = stdev(c.c, p.a), m2 = sma(c.c, p.b), d2 = stdev(c.c, p.b);
+      return [m1.map(function (v, i) {
+        var l1 = v - p.mult * d1[i], u1 = v + p.mult * d1[i], l2 = m2[i] - p.mult * d2[i], u2 = m2[i] + p.mult * d2[i];
+        return v ? (Math.abs(l1 - l2) - Math.abs(u1 - u2)) / v * 100 : NaN;
+      })];
+    } },
+    vstop: { name: '波動停損 Volatility Stop', cat: 'band', overlay: true, params: [LEN(20), MULT(2)], outputs: [{ n: '多', t: 'step' }, { n: '空', t: 'step' }], calc: function (c, p) {
+      var a = atr(c, p.len), up = arr(c.n), dn = arr(c.n), uptrend = true, mx = NaN, mn = NaN, stop = NaN;
+      for (var i = 0; i < c.n; i++) {
+        if (!ok(a[i])) continue;
+        var x = c.c[i];
+        if (!ok(mx)) { mx = x; mn = x; stop = x - p.mult * a[i]; }
+        mx = Math.max(mx, x); mn = Math.min(mn, x);
+        stop = uptrend ? Math.max(stop, mx - p.mult * a[i]) : Math.min(stop, mn + p.mult * a[i]);
+        var nu = x - stop >= 0;
+        if (nu !== uptrend) { uptrend = nu; mx = x; mn = x; stop = uptrend ? mx - p.mult * a[i] : mn + p.mult * a[i]; }
+        if (uptrend) up[i] = stop; else dn[i] = stop;
+      }
+      return [up, dn];
+    } },
+    ckstop: { name: '錢德克羅停損 Chande Kroll', cat: 'band', overlay: true, params: [P('p', 'ATR 週期', 10), P('x', 'ATR 倍數', 1, 0.1, 10, 0.1), P('q', '停損週期', 9)], outputs: [{ n: '空單停損' }, { n: '多單停損' }], calc: function (c, p) {
+      var a = atr(c, p.p), fh = highest(c.h, p.p), fl = lowest(c.l, p.p);
+      var hs = fh.map(function (v, i) { return v - p.x * a[i]; }), ls = fl.map(function (v, i) { return v + p.x * a[i]; });
+      return [highest(hs, p.q), lowest(ls, p.q)];
+    } },
+
+    /* ----- 趨勢 ----- */
+    adxr: { name: '平均趨向評估 ADXR', cat: 'trend', params: [LEN(14)], outputs: [{ n: 'ADXR' }, { n: 'ADX' }], calc: function (c, p) {
+      var a = dmi(c, p.len).adx, n = len(p.len); return [a.map(function (v, i) { return i >= n ? (v + a[i - n]) / 2 : NaN; }), a];
+    } },
+    trendstr: { name: '趨勢強度 Trend Strength Index', cat: 'trend', src: true, params: [LEN(14)], outputs: [{ n: 'TSI' }], levels: [0.5, -0.5], calc: function (c, p, s) { return [corrIdx(s, p.len)]; } },
+    chopzone: { name: '盤整區 Chop Zone', cat: 'trend', params: [LEN(30), P('ema', 'EMA 週期', 34)], outputs: [{ n: '角度', t: 'hist' }], levels: [0], calc: function (c, p) {
+      var e = ema(c.c, p.ema), h = highest(c.h, p.len), l = lowest(c.l, p.len);
+      return [e.map(function (v, i) {
+        var r = h[i] - l[i]; if (!(r > 0) || !i || !ok(e[i - 1])) return NaN;
+        var sc = 25 / r * l[i], y = (e[i - 1] - v) / c.hlc3[i] * sc, hyp = Math.sqrt(1 + y * y);
+        var ang = Math.round(180 * Math.acos(1 / hyp) / Math.PI); return v > e[i - 1] ? ang : -ang;
+      })];
+    } },
+    bbpower: { name: '多空力量 Bull Bear Power', cat: 'trend', params: [LEN(13)], outputs: [{ n: '力量', t: 'hist' }], levels: [0], calc: function (c, p) {
+      var e = ema(c.c, p.len); return [e.map(function (v, i) { return c.h[i] - v + (c.l[i] - v); })];
+    } },
+    elderray: { name: '艾爾德射線 Elder Ray', cat: 'trend', params: [LEN(13)], outputs: [{ n: '多頭力', t: 'hist' }, { n: '空頭力', t: 'hist' }], levels: [0], calc: function (c, p) {
+      var e = ema(c.c, p.len); return [sub(c.h, e), sub(c.l, e)];
+    } },
+    impulse: { name: '艾爾德脈衝 Impulse', cat: 'trend', params: [LEN(13)], outputs: [{ n: '脈衝', t: 'hist' }], levels: [0], calc: function (c, p) {
+      var e = ema(c.c, p.len), m = sub(ema(c.c, 12), ema(c.c, 26)), h = sub(m, ema(m, 9));
+      return [e.map(function (v, i) {
+        if (!i || !ok(v) || !ok(h[i]) || !ok(e[i - 1]) || !ok(h[i - 1])) return NaN;
+        return v > e[i - 1] && h[i] > h[i - 1] ? 1 : v < e[i - 1] && h[i] < h[i - 1] ? -1 : 0;
+      })];
+    } },
+    fractals: { name: '威廉分形 Williams Fractals', cat: 'trend', overlay: true, params: [P('n', '左右各幾根', 2, 1, 20)], outputs: [{ n: '上分形', t: 'dots' }, { n: '下分形', t: 'dots' }], calc: function (c, p) {
+      return [pivotsOf(c.h, p.n, p.n, true), pivotsOf(c.l, p.n, p.n, false)];
+    } },
+    pivothl: { name: '轉折高低點 Pivot High/Low', cat: 'trend', overlay: true, params: [P('left', '左邊幾根', 10), P('right', '右邊幾根', 10)], outputs: [{ n: '高點', t: 'dots' }, { n: '低點', t: 'dots' }], calc: function (c, p) {
+      return [pivotsOf(c.h, p.left, p.right, true), pivotsOf(c.l, p.left, p.right, false)];
+    } },
+    supersmooth: { name: '艾勒斯超級平滑', cat: 'cycle', overlay: true, src: true, srcDef: 'hl2', params: [LEN(10)], outputs: [{ n: '平滑' }], calc: function (c, p, s) { return [superSmooth(s, p.len)]; } },
+    itrend: { name: '艾勒斯瞬時趨勢線', cat: 'cycle', overlay: true, src: true, srcDef: 'hl2', params: [P('a', 'Alpha', 0.07, 0.01, 0.5, 0.01)], outputs: [{ n: 'iTrend' }, { n: '觸發' }], calc: function (c, p, s) {
+      var a = p.a, it = arr(s.length), tr = arr(s.length);
+      for (var i = 0; i < s.length; i++) {
+        if (!ok(s[i])) continue;
+        if (i < 7) { it[i] = i >= 2 ? (s[i] + 2 * s[i - 1] + s[i - 2]) / 4 : s[i]; }
+        else it[i] = (a - a * a / 4) * s[i] + 0.5 * a * a * s[i - 1] - (a - 0.75 * a * a) * s[i - 2] + 2 * (1 - a) * it[i - 1] - (1 - a) * (1 - a) * it[i - 2];
+        if (i >= 2) tr[i] = 2 * it[i] - it[i - 2];
+      }
+      return [it, tr];
+    } },
+    mama: { name: '艾勒斯自適應均線 MAMA', cat: 'cycle', overlay: true, src: true, srcDef: 'hl2', params: [P('fast', '快限', 0.5, 0.05, 1, 0.05), P('slow', '慢限', 0.05, 0.01, 0.5, 0.01)], outputs: [{ n: 'MAMA' }, { n: 'FAMA' }], calc: function (c, p, s) {
+      var n = s.length, sm = arr(n, 0), dt = arr(n, 0), i1 = arr(n, 0), q1 = arr(n, 0), ji = arr(n, 0), jq = arr(n, 0), i2 = arr(n, 0), q2 = arr(n, 0), re = arr(n, 0), im = arr(n, 0), per = arr(n, 0), sp = arr(n, 0), ph = arr(n, 0);
+      var ma = arr(n), fa = arr(n), pm = NaN, pf = NaN;
+      var H = function (x, i) { return (0.0962 * x[i] + 0.5769 * x[i - 2] - 0.5769 * x[i - 4] - 0.0962 * x[i - 6]) * (0.075 * per[i - 1] + 0.54); };
+      for (var i = 0; i < n; i++) {
+        if (!ok(s[i])) { pm = NaN; pf = NaN; continue; }
+        if (i < 6) { pm = s[i]; pf = s[i]; continue; }
+        sm[i] = (4 * s[i] + 3 * s[i - 1] + 2 * s[i - 2] + s[i - 3]) / 10;
+        dt[i] = H(sm, i); q1[i] = H(dt, i); i1[i] = dt[i - 3];
+        ji[i] = H(i1, i); jq[i] = H(q1, i);
+        i2[i] = 0.2 * (i1[i] - jq[i]) + 0.8 * i2[i - 1]; q2[i] = 0.2 * (q1[i] + ji[i]) + 0.8 * q2[i - 1];
+        re[i] = 0.2 * (i2[i] * i2[i - 1] + q2[i] * q2[i - 1]) + 0.8 * re[i - 1]; im[i] = 0.2 * (i2[i] * q2[i - 1] - q2[i] * i2[i - 1]) + 0.8 * im[i - 1];
+        var pr = im[i] && re[i] ? 2 * Math.PI / Math.atan(im[i] / re[i]) : per[i - 1];
+        pr = Math.min(Math.max(pr, 0.67 * per[i - 1] || 6, 6), 1.5 * per[i - 1] || 50, 50);
+        per[i] = 0.2 * pr + 0.8 * per[i - 1]; sp[i] = 0.33 * per[i] + 0.67 * sp[i - 1];
+        ph[i] = i1[i] ? Math.atan(q1[i] / i1[i]) * 180 / Math.PI : ph[i - 1];
+        var dp = Math.max(1, ph[i - 1] - ph[i]), al = Math.max(p.slow, Math.min(p.fast, p.fast / dp));
+        pm = ok(pm) ? al * s[i] + (1 - al) * pm : s[i]; pf = ok(pf) ? 0.5 * al * pm + (1 - 0.5 * al) * pf : pm;
+        if (i >= 30) { ma[i] = pm; fa[i] = pf; }
+      }
+      return [ma, fa];
+    } },
+    autofib: { name: '自動費波那契回撤', cat: 'level', overlay: true, params: [P('dev', '轉折幅度 %', 3, 0.1, 50, 0.1)], outputs: ['0', '0.236', '0.382', '0.5', '0.618', '0.786', '1'].map(function (n) { return { n: n }; }), calc: function (c, p) {
+      // 用最後一段已成形的轉折（之字轉向）畫回撤線，從那段的起點畫到最新一根
+      var lv = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1], out = lv.map(function () { return arr(c.n); }), pv = zzPivots(c, p.dev);
+      if (pv.length < 2) return out;
+      var a = pv[pv.length - 2], b = pv[pv.length - 1];
+      lv.forEach(function (k, j) { var v = b.v + (a.v - b.v) * k; for (var i = a.i; i < c.n; i++) out[j][i] = v; });
+      return out;
+    } },
+    autofibext: { name: '自動費波那契延伸', cat: 'level', overlay: true, params: [P('dev', '轉折幅度 %', 3, 0.1, 50, 0.1)], outputs: ['0', '0.618', '1', '1.618', '2.618'].map(function (n) { return { n: n }; }), calc: function (c, p) {
+      var lv = [0, 0.618, 1, 1.618, 2.618], out = lv.map(function () { return arr(c.n); }), pv = zzPivots(c, p.dev);
+      if (pv.length < 3) return out;
+      var a = pv[pv.length - 3], b = pv[pv.length - 2], d = pv[pv.length - 1];
+      lv.forEach(function (k, j) { var v = d.v + (b.v - a.v) * k; for (var i = b.i; i < c.n; i++) out[j][i] = v; });
+      return out;
+    } },
+    pivotstd: { name: '樞紐點（多種算法）Pivot Points Standard', cat: 'level', overlay: true, params: [P('kind', '算法（1 傳統、2 費波那契、3 伍迪、4 經典、5 DM、6 卡馬利拉）', 1, 1, 6), P('per', '週期（0 自動、1 日、2 週、3 月）', 0, 0, 3)], outputs: ['P', 'R1', 'S1', 'R2', 'S2', 'R3', 'S3'].map(function (n) { return { n: n, t: 'step' }; }), calc: function (c, p, s, ctx) {
+      var per = p.per || autoPeriod(ctx), o = [0, 1, 2, 3, 4, 5, 6].map(function () { return arr(c.n); });
+      var cur = null, O = NaN, H = -Infinity, L = Infinity, C = NaN, prev = null, curOpen = NaN;
+      for (var i = 0; i < c.n; i++) {
+        var k = periodKey(c.t[i], per);
+        if (k !== cur) { if (cur !== null) prev = { o: O, h: H, l: L, c: C }; cur = k; O = c.o[i]; H = -Infinity; L = Infinity; curOpen = c.o[i]; }
+        H = Math.max(H, c.h[i]); L = Math.min(L, c.l[i]); C = c.c[i];
+        if (!prev) continue;
+        var h = prev.h, l = prev.l, cl = prev.c, r = h - l, pp, v;
+        switch (p.kind) {
+          case 2: pp = (h + l + cl) / 3; v = [pp, pp + 0.382 * r, pp - 0.382 * r, pp + 0.618 * r, pp - 0.618 * r, pp + r, pp - r]; break;
+          case 3: pp = (h + l + 2 * curOpen) / 4; v = [pp, 2 * pp - l, 2 * pp - h, pp + r, pp - r, h + 2 * (pp - l), l - 2 * (h - pp)]; break;
+          case 4: pp = (h + l + cl) / 3; v = [pp, 2 * pp - l, 2 * pp - h, pp + r, pp - r, pp + 2 * r, pp - 2 * r]; break;
+          case 5: var x = cl < prev.o ? h + 2 * l + cl : cl > prev.o ? 2 * h + l + cl : h + l + 2 * cl; pp = x / 4; v = [pp, x / 2 - l, x / 2 - h, NaN, NaN, NaN, NaN]; break;
+          case 6: pp = (h + l + cl) / 3; v = [pp, cl + r * 1.1 / 12, cl - r * 1.1 / 12, cl + r * 1.1 / 6, cl - r * 1.1 / 6, cl + r * 1.1 / 4, cl - r * 1.1 / 4]; break;
+          default: pp = (h + l + cl) / 3; v = [pp, 2 * pp - l, 2 * pp - h, pp + r, pp - r, h + 2 * (pp - l), l - 2 * (h - pp)];
+        }
+        for (var j = 0; j < 7; j++) o[j][i] = v[j];
+      }
+      return o;
+    } },
+    prevday: { name: '前一日高低收＋今日開盤', cat: 'level', overlay: true, params: [P('per', '週期（1 日、2 週、3 月）', 1, 1, 3)], outputs: [{ n: '前高', t: 'step' }, { n: '前低', t: 'step' }, { n: '前收', t: 'step' }, { n: '本期開', t: 'step' }, { n: '本期高', t: 'step' }, { n: '本期低', t: 'step' }], calc: function (c, p) {
+      var o = [0, 1, 2, 3, 4, 5].map(function () { return arr(c.n); }), cur = null, H, L, C, O, prev = null;
+      for (var i = 0; i < c.n; i++) {
+        var k = periodKey(c.t[i], p.per);
+        if (k !== cur) { if (cur !== null) prev = { h: H, l: L, c: C }; cur = k; H = -Infinity; L = Infinity; O = c.o[i]; }
+        H = Math.max(H, c.h[i]); L = Math.min(L, c.l[i]); C = c.c[i];
+        if (prev) { o[0][i] = prev.h; o[1][i] = prev.l; o[2][i] = prev.c; }
+        o[3][i] = O; o[4][i] = H; o[5][i] = L;
+      }
+      return o;
+    } },
+    ib: { name: '初始平衡 Initial Balance', cat: 'level', overlay: true, params: [P('min', '開盤後幾分鐘', 60, 5, 720, 5), P('start', '開始時間（UTC 小時）', 0, 0, 23)], outputs: [{ n: 'IB 高', t: 'step' }, { n: 'IB 低', t: 'step' }, { n: 'IB 中', t: 'step' }, { n: '上 1 倍', t: 'step' }, { n: '下 1 倍', t: 'step' }], calc: function (c, p, s, ctx) {
+      var o = [0, 1, 2, 3, 4].map(function () { return arr(c.n); });
+      if ((ctx.tfSec || 3600) > p.min * 60) return o; // K 線比初始平衡時間還長，算不出來
+      var day = null, H, L, done;
+      for (var i = 0; i < c.n; i++) {
+        var t = c.t[i] - p.start * 3600, d = Math.floor(t / 86400), into = t - d * 86400;
+        if (d !== day) { day = d; H = -Infinity; L = Infinity; done = false; }
+        if (into < p.min * 60) { H = Math.max(H, c.h[i]); L = Math.min(L, c.l[i]); }
+        else done = true;
+        if (H > -Infinity) { var r = H - L; o[0][i] = H; o[1][i] = L; o[2][i] = (H + L) / 2; if (done) { o[3][i] = H + r; o[4][i] = L - r; } }
+      }
+      return o;
+    } },
+
+    /* ----- 震盪 ----- */
+    lrslope: { name: '線性迴歸斜率', cat: 'osc', src: true, params: [LEN(14)], outputs: [{ n: '斜率' }], levels: [0], calc: function (c, p, s) { return [slopeOf(s, p.len)]; } },
+    rsquared: { name: 'R平方 R-Squared', cat: 'osc', src: true, params: [LEN(14)], outputs: [{ n: 'R²' }], levels: [0.7], calc: function (c, p, s) { return [corrIdx(s, p.len).map(function (v) { return v * v; })]; } },
+    majority: { name: '多數決 Majority Rule', cat: 'osc', params: [LEN(14)], outputs: [{ n: '上漲比例 %' }], levels: [50], calc: function (c, p) {
+      var up = c.c.map(function (v, i) { return i && v > c.c[i - 1] ? 1 : 0; }); up[0] = NaN; return [sum(up, p.len).map(function (v) { return 100 * v / len(p.len); })];
+    } },
+    adrb: { name: '漲跌比（K 線）A/D Ratio Bars', cat: 'osc', params: [LEN(9)], outputs: [{ n: '漲跌比' }], levels: [1], calc: function (c, p) {
+      var u = c.c.map(function (v, i) { return v > c.o[i] ? 1 : 0; }), d = c.c.map(function (v, i) { return v < c.o[i] ? 1 : 0; });
+      var su = sum(u, p.len), sd = sum(d, p.len); return [su.map(function (v, i) { return sd[i] ? v / sd[i] : v; })];
+    } },
+    qstick: { name: 'QStick', cat: 'osc', params: [LEN(8)], outputs: [{ n: 'QStick', t: 'hist' }], levels: [0], calc: function (c, p) { return [sma(sub(c.c, c.o), p.len)]; } },
+    stc: { name: '沙夫趨勢週期 STC', cat: 'osc', src: true, params: [P('cyc', '週期', 10), P('fast', '快', 23), P('slow', '慢', 50)], outputs: [{ n: 'STC' }], levels: [75, 25], calc: function (c, p, s) { return [stcOf(s, p.cyc, p.fast, p.slow)]; } },
+    demarker: { name: '狄馬克 DeMarker', cat: 'osc', params: [LEN(14)], outputs: [{ n: 'DeM' }], levels: [0.7, 0.3], calc: function (c, p) {
+      var mx = c.h.map(function (v, i) { return i ? Math.max(v - c.h[i - 1], 0) : NaN; }), mn = c.l.map(function (v, i) { return i ? Math.max(c.l[i - 1] - v, 0) : NaN; });
+      var a = sma(mx, p.len), b = sma(mn, p.len); return [a.map(function (v, i) { return v + b[i] ? v / (v + b[i]) : 0.5; })];
+    } },
+    crsi: { name: '康納斯 CRSI（Connors RSI）', cat: 'osc', params: [P('r', 'RSI 週期', 3), P('st', '連漲跌週期', 2), P('rk', '漲跌幅排名', 100)], outputs: [{ n: 'CRSI' }], levels: [70, 30], calc: function (c, p) {
+      var streak = arr(c.n, 0);
+      for (var i = 1; i < c.n; i++) streak[i] = c.c[i] > c.c[i - 1] ? (streak[i - 1] > 0 ? streak[i - 1] + 1 : 1) : c.c[i] < c.c[i - 1] ? (streak[i - 1] < 0 ? streak[i - 1] - 1 : -1) : 0;
+      var a = rsi(c.c, p.r), b = rsi(streak, p.st), rc = c.c.map(function (v, i) { return i && c.c[i - 1] ? (v - c.c[i - 1]) / c.c[i - 1] : NaN; });
+      var n = len(p.rk), pr = rc.map(function (v, i) {
+        if (i < n || !ok(v)) return NaN; var k = 0; for (var j = i - n; j < i; j++) if (rc[j] < v) k++; return 100 * k / n;
+      });
+      return [a.map(function (v, i) { return (v + b[i] + pr[i]) / 3; })];
+    } },
+    rci: { name: '等級相關 RCI', cat: 'osc', src: true, params: [LEN(9)], outputs: [{ n: 'RCI' }], levels: [80, -80], calc: function (c, p, s) {
+      var n = len(p.len), out = arr(s.length);
+      for (var i = n - 1; i < s.length; i++) {
+        var w = [], bad = false;
+        for (var j = 0; j < n; j++) { var v = s[i - j]; if (!ok(v)) { bad = true; break; } w.push({ v: v, t: j }); }
+        if (bad) continue;
+        var sorted = w.slice().sort(function (a, b) { return b.v - a.v; }), d = 0;
+        sorted.forEach(function (x, rank) { d += Math.pow(x.t - rank, 2); });
+        out[i] = (1 - 6 * d / (n * (n * n - 1))) * 100;
+      }
+      return [out];
+    } },
+    smi: { name: '隨機動量 SMI', cat: 'osc', params: [P('k', '%K 週期', 10), P('d', '%D 平滑', 3), P('e', '訊號 EMA', 10)], outputs: [{ n: 'SMI' }, { n: '訊號' }], levels: [40, -40], calc: function (c, p) {
+      var h = highest(c.h, p.k), l = lowest(c.l, p.k), rr = h.map(function (v, i) { return v - l[i]; }), rel = c.c.map(function (v, i) { return v - (h[i] + l[i]) / 2; });
+      var a = ema(ema(rel, p.d), p.d), b = ema(ema(rr, p.d), p.d), s2 = a.map(function (v, i) { return b[i] ? 200 * v / b[i] : 0; });
+      return [s2, ema(s2, p.e)];
+    } },
+    smio: { name: 'SMIO 遍歷指標＋震盪（SMI Ergodic）', cat: 'osc', src: true, params: [P('long', '長', 20), P('short', '短', 5), P('sig', '訊號', 5)], outputs: [{ n: 'SMI' }, { n: '訊號' }, { n: '震盪', t: 'hist' }], levels: [0], calc: function (c, p, s) {
+      var m = change(s), a = ema(ema(m, p.long), p.short), b = ema(ema(m.map(Math.abs), p.long), p.short);
+      var t = a.map(function (v, i) { return b[i] ? v / b[i] : NaN; }), g = ema(t, p.sig); return [t, g, sub(t, g)];
+    } },
+    woodies: { name: '伍迪 CCI（Woodies）', cat: 'osc', params: [P('cci', 'CCI 週期', 14), P('turbo', 'Turbo 週期', 6)], outputs: [{ n: 'CCI', t: 'hist' }, { n: 'Turbo' }], levels: [100, -100], calc: function (c, p) { return [cciOf(c.hlc3, p.cci), cciOf(c.hlc3, p.turbo)]; } },
+    rvolidx: { name: '相對波動指數 RVI（Dorsey）', cat: 'osc', src: true, params: [P('sd', '標準差週期', 10), LEN(14)], outputs: [{ n: 'RVI' }], levels: [80, 20], calc: function (c, p, s) {
+      var sd = stdev(s, p.sd), ch = change(s), u = sd.map(function (v, i) { return ch[i] > 0 ? v : ok(v) ? 0 : NaN; }), d = sd.map(function (v, i) { return ch[i] <= 0 ? v : ok(v) ? 0 : NaN; });
+      var a = ema(u, p.len), b = ema(d, p.len); return [a.map(function (v, i) { return v + b[i] ? 100 * v / (v + b[i]) : 50; })];
+    } },
+    inertia: { name: '慣性指標 Inertia', cat: 'osc', params: [P('rvi', 'RVI 週期', 14), LEN(20)], outputs: [{ n: 'Inertia' }], levels: [50], calc: function (c, p) {
+      return [linreg(MORE.rvolidx.calc(c, { sd: 10, len: p.rvi }, c.c)[0], p.len, 0)];
+    } },
+    ac: { name: '加速震盪 AC', cat: 'osc', params: [], outputs: [{ n: 'AC', t: 'hist' }], levels: [0], calc: function (c) { var ao = sub(sma(c.hl2, 5), sma(c.hl2, 34)); return [sub(ao, sma(ao, 5))]; } },
+    gator: { name: '鱷魚震盪 Gator', cat: 'osc', params: [], outputs: [{ n: '上', t: 'hist' }, { n: '下', t: 'hist' }], levels: [0], calc: function (c) {
+      var j = shift(rma(c.hl2, 13), 8), t = shift(rma(c.hl2, 8), 5), l = shift(rma(c.hl2, 5), 3);
+      return [j.map(function (v, i) { return Math.abs(v - t[i]); }), t.map(function (v, i) { return -Math.abs(v - l[i]); })];
+    } },
+    pfe: { name: '極化分形效率 PFE', cat: 'osc', params: [LEN(10), P('sm', '平滑', 5)], outputs: [{ n: 'PFE' }], levels: [0], calc: function (c, p) {
+      var n = len(p.len), out = arr(c.n);
+      for (var i = n; i < c.n; i++) {
+        var d = c.c[i] - c.c[i - n], st = Math.sqrt(d * d + n * n), path = 0;
+        for (var j = i - n + 1; j <= i; j++) path += Math.sqrt(Math.pow(c.c[j] - c.c[j - 1], 2) + 1);
+        out[i] = path ? (d > 0 ? 1 : -1) * 100 * st / path : 0;
+      }
+      return [ema(out, p.sm)];
+    } },
+    cog: { name: '艾勒斯重心 COG', cat: 'cycle', src: true, srcDef: 'hl2', params: [LEN(10)], outputs: [{ n: 'COG' }, { n: '觸發' }], calc: function (c, p, s) {
+      var n = len(p.len), out = arr(s.length);
+      for (var i = n - 1; i < s.length; i++) { var a = 0, b = 0; for (var j = 0; j < n; j++) { a += (1 + j) * s[i - j]; b += s[i - j]; } out[i] = b ? -a / b + (n + 1) / 2 : NaN; }
+      return [out, shift(out, 1)];
+    } },
+    cyber: { name: '艾勒斯網路週期 Cyber Cycle', cat: 'cycle', src: true, srcDef: 'hl2', params: [P('a', 'Alpha', 0.07, 0.01, 0.5, 0.01)], outputs: [{ n: '週期' }, { n: '觸發' }], levels: [0], calc: function (c, p, s) {
+      var a = p.a, sm = arr(s.length), cy = arr(s.length, 0);
+      for (var i = 3; i < s.length; i++) sm[i] = (s[i] + 2 * s[i - 1] + 2 * s[i - 2] + s[i - 3]) / 6;
+      for (i = 0; i < s.length; i++) {
+        if (i < 7) { cy[i] = i >= 2 ? (s[i] - 2 * s[i - 1] + s[i - 2]) / 4 : 0; continue; }
+        cy[i] = (1 - 0.5 * a) * (1 - 0.5 * a) * (sm[i] - 2 * sm[i - 1] + sm[i - 2]) + 2 * (1 - a) * cy[i - 1] - (1 - a) * (1 - a) * cy[i - 2];
+      }
+      for (i = 0; i < 7 && i < s.length; i++) cy[i] = NaN;
+      return [cy, shift(cy, 1)];
+    } },
+    laguerre: { name: '艾勒斯拉蓋爾 LRSI（Laguerre RSI）', cat: 'cycle', src: true, params: [P('g', 'Gamma', 0.5, 0.05, 0.95, 0.05)], outputs: [{ n: 'LRSI' }], levels: [0.8, 0.2], calc: function (c, p, s) {
+      var g = p.g, L0 = NaN, L1, L2, L3, out = arr(s.length);
+      for (var i = 0; i < s.length; i++) {
+        if (!ok(s[i])) continue;
+        if (!ok(L0)) { L0 = L1 = L2 = L3 = s[i]; continue; }
+        var p0 = L0, p1 = L1, p2 = L2;
+        L0 = (1 - g) * s[i] + g * L0; L1 = -g * L0 + p0 + g * L1; L2 = -g * L1 + p1 + g * L2; L3 = -g * L2 + p2 + g * L3;
+        var cu = 0, cd = 0;
+        [[L0, L1], [L1, L2], [L2, L3]].forEach(function (q) { if (q[0] >= q[1]) cu += q[0] - q[1]; else cd += q[1] - q[0]; });
+        out[i] = cu + cd ? cu / (cu + cd) : 0;
+      }
+      return [out];
+    } },
+    roofing: { name: '艾勒斯屋頂濾波 Roofing', cat: 'cycle', src: true, params: [P('hp', '高通週期', 48), P('ss', '平滑週期', 10)], outputs: [{ n: 'Roofing' }], levels: [0], calc: function (c, p, s) {
+      var w = 0.707 * 2 * Math.PI / len(p.hp), a1 = (Math.cos(w) + Math.sin(w) - 1) / Math.cos(w), hp = arr(s.length, 0);
+      for (var i = 2; i < s.length; i++) hp[i] = (1 - a1 / 2) * (1 - a1 / 2) * (s[i] - 2 * s[i - 1] + s[i - 2]) + 2 * (1 - a1) * hp[i - 1] - (1 - a1) * (1 - a1) * hp[i - 2];
+      var out = superSmooth(hp, p.ss); for (i = 0; i < Math.min(s.length, len(p.hp)); i++) out[i] = NaN; return [out];
+    } },
+    rating: { name: '技術評等（簡化版）', cat: 'osc', params: [], outputs: [{ n: '均線評分' }, { n: '震盪評分' }, { n: '總評', t: 'hist' }], levels: [0.5, -0.5], calc: function (c) {
+      // 參考 TradingView 技術評等：均線投票（價格在均線上 +1、下 -1）和震盪指標投票，各自平均，範圍 -1～1
+      var mas = [10, 20, 30, 50, 100, 200].reduce(function (a, n) { return a.concat([sma(c.c, n), ema(c.c, n)]); }, []);
+      mas.push(vwma(c.c, c.v, 20)); mas.push(hma(c.c, 9));
+      var r = rsi(c.c, 14), k = sma(stoch(c, c.c, 14), 3), d = sma(k, 3), cc = cciOf(c.hlc3, 20), dm = dmi(c, 14), ao = sub(sma(c.hl2, 5), sma(c.hl2, 34)), mo = change(c.c, 10);
+      var mc = sub(ema(c.c, 12), ema(c.c, 26)), sg = ema(mc, 9), wr = stoch(c, c.c, 14);
+      var maR = arr(c.n), osR = arr(c.n), all = arr(c.n);
+      for (var i = 1; i < c.n; i++) {
+        var sMa = 0, nMa = 0; mas.forEach(function (m) { if (ok(m[i])) { sMa += c.c[i] > m[i] ? 1 : c.c[i] < m[i] ? -1 : 0; nMa++; } });
+        var v = [], add2 = function (x) { if (x !== null) v.push(x); };
+        add2(ok(r[i]) && ok(r[i - 1]) ? (r[i] < 30 && r[i] > r[i - 1] ? 1 : r[i] > 70 && r[i] < r[i - 1] ? -1 : 0) : null);
+        add2(ok(k[i]) && ok(d[i]) ? (k[i] < 20 && d[i] < 20 && k[i] > d[i] ? 1 : k[i] > 80 && d[i] > 80 && k[i] < d[i] ? -1 : 0) : null);
+        add2(ok(cc[i]) && ok(cc[i - 1]) ? (cc[i] < -100 && cc[i] > cc[i - 1] ? 1 : cc[i] > 100 && cc[i] < cc[i - 1] ? -1 : 0) : null);
+        add2(ok(dm.adx[i]) && ok(dm.adx[i - 1]) ? (dm.adx[i] > 20 && dm.adx[i - 1] < dm.adx[i] ? (dm.pdi[i] > dm.mdi[i] ? 1 : -1) : 0) : null);
+        add2(ok(ao[i]) && ok(ao[i - 1]) ? (ao[i] > 0 && ao[i] > ao[i - 1] ? 1 : ao[i] < 0 && ao[i] < ao[i - 1] ? -1 : 0) : null);
+        add2(ok(mo[i]) && ok(mo[i - 1]) ? (mo[i] > mo[i - 1] ? 1 : mo[i] < mo[i - 1] ? -1 : 0) : null);
+        add2(ok(mc[i]) && ok(sg[i]) ? (mc[i] > sg[i] ? 1 : mc[i] < sg[i] ? -1 : 0) : null);
+        add2(ok(wr[i]) && ok(wr[i - 1]) ? (wr[i] < 20 && wr[i] > wr[i - 1] ? 1 : wr[i] > 80 && wr[i] < wr[i - 1] ? -1 : 0) : null);
+        if (nMa) maR[i] = sMa / nMa;
+        if (v.length) osR[i] = v.reduce(function (a, b) { return a + b; }, 0) / v.length;
+        if (ok(maR[i]) && ok(osR[i])) all[i] = (maR[i] + osR[i]) / 2;
+      }
+      return [maR, osR, all];
+    } },
+    candles: { name: 'K線型態標記', cat: 'pattern', overlay: true, params: [], outputs: [{ n: '多方型態', t: 'dots' }, { n: '空方型態', t: 'dots' }, { n: '十字線', t: 'dots' }], calc: function (c) {
+      // 吞噬、錘子/流星、晨星/暮星、十字線；只標位置，不寫名稱
+      var bull = arr(c.n), bear = arr(c.n), doji = arr(c.n), ar = atr(c, 14);
+      for (var i = 2; i < c.n; i++) {
+        var o = c.o[i], cl = c.c[i], h = c.h[i], l = c.l[i], b = Math.abs(cl - o), r = h - l, po = c.o[i - 1], pc = c.c[i - 1], pb = Math.abs(pc - po);
+        if (!(r > 0)) continue;
+        var up = Math.min(o, cl) - l, top = h - Math.max(o, cl), big = ok(ar[i]) ? b > 0.6 * ar[i] : b > 0.5 * r;
+        var dn = c.c[i - 2] > c.c[i - 1], upT = c.c[i - 2] < c.c[i - 1];
+        if (b <= 0.1 * r) doji[i] = cl;
+        if ((pc < po && cl > o && cl >= po && o <= pc && b > pb) || (up >= 2 * b && top <= 0.3 * b + 0.05 * r && dn && b > 0) ||
+          (c.c[i - 2] < c.o[i - 2] && Math.abs(c.c[i - 1] - c.o[i - 1]) < 0.3 * Math.abs(c.c[i - 2] - c.o[i - 2]) && cl > o && cl > (c.o[i - 2] + c.c[i - 2]) / 2 && big)) bull[i] = l;
+        else if ((pc > po && cl < o && cl <= po && o >= pc && b > pb) || (top >= 2 * b && up <= 0.3 * b + 0.05 * r && upT && b > 0) ||
+          (c.c[i - 2] > c.o[i - 2] && Math.abs(c.c[i - 1] - c.o[i - 1]) < 0.3 * Math.abs(c.c[i - 2] - c.o[i - 2]) && cl < o && cl < (c.o[i - 2] + c.c[i - 2]) / 2 && big)) bear[i] = h;
+      }
+      return [bull, bear, doji];
+    } },
+    insidebar: { name: '內包／外包 K 線', cat: 'pattern', overlay: true, params: [], outputs: [{ n: '內包', t: 'dots' }, { n: '外包', t: 'dots' }], calc: function (c) {
+      var a = arr(c.n), b = arr(c.n);
+      for (var i = 1; i < c.n; i++) {
+        if (c.h[i] < c.h[i - 1] && c.l[i] > c.l[i - 1]) a[i] = c.h[i];
+        else if (c.h[i] > c.h[i - 1] && c.l[i] < c.l[i - 1]) b[i] = c.l[i];
+      }
+      return [a, b];
+    } },
+
+    /* ----- 波動 ----- */
+    stderr: { name: '標準誤差 Standard Error', cat: 'volat', src: true, params: [LEN(21)], outputs: [{ n: '標準誤差' }], calc: function (c, p, s) {
+      var n = len(p.len), out = arr(s.length);
+      if (n < 3) return [out];
+      for (var i = n - 1; i < s.length; i++) {
+        var sx = 0, sy = 0, sxx = 0, sxy = 0, bad = false;
+        for (var j = 0; j < n; j++) { var y = s[i - n + 1 + j]; if (!ok(y)) { bad = true; break; } sx += j; sy += y; sxx += j * j; sxy += j * y; }
+        if (bad) continue;
+        var b = (n * sxy - sx * sy) / (n * sxx - sx * sx), a = (sy - b * sx) / n, e = 0;
+        for (j = 0; j < n; j++) e += Math.pow(s[i - n + 1 + j] - (a + b * j), 2);
+        out[i] = Math.sqrt(e / (n - 2));
+      }
+      return [out];
+    } },
+    chaikinvol: { name: '蔡金波動 Chaikin Volatility', cat: 'volat', params: [LEN(10), P('roc', '變動率週期', 10)], outputs: [{ n: 'CV' }], levels: [0], calc: function (c, p) {
+      var e = ema(sub(c.h, c.l), p.len), n = len(p.roc); return [e.map(function (v, i) { return i >= n && e[i - n] ? 100 * (v - e[i - n]) / e[i - n] : NaN; })];
+    } },
+    adr: { name: '平均每日波幅 ADR', cat: 'volat', params: [LEN(14)], outputs: [{ n: 'ADR' }], calc: function (c, p) { return [sma(sub(c.h, c.l), p.len)]; } },
+
+    /* ----- 成交量 ----- */
+    netvol: { name: '淨成交量 Net Volume', cat: 'vol', params: [], outputs: [{ n: '淨量', t: 'hist' }], levels: [0], calc: function (c) {
+      return [c.v.map(function (v, i) { return i ? (c.c[i] > c.c[i - 1] ? v : c.c[i] < c.c[i - 1] ? -v : 0) : NaN; })];
+    } },
+    nvi: { name: '負量指標 NVI', cat: 'vol', params: [P('ma', '均線', 255)], outputs: [{ n: 'NVI' }, { n: '均線' }], calc: function (c, p) {
+      var o = arr(c.n), x = 1000; for (var i = 0; i < c.n; i++) { if (i && c.v[i] < c.v[i - 1] && c.c[i - 1]) x *= c.c[i] / c.c[i - 1]; o[i] = x; } return [o, ema(o, p.ma)];
+    } },
+    pvi: { name: '正量指標 PVI', cat: 'vol', params: [P('ma', '均線', 255)], outputs: [{ n: 'PVI' }, { n: '均線' }], calc: function (c, p) {
+      var o = arr(c.n), x = 1000; for (var i = 0; i < c.n; i++) { if (i && c.v[i] > c.v[i - 1] && c.c[i - 1]) x *= c.c[i] / c.c[i - 1]; o[i] = x; } return [o, ema(o, p.ma)];
+    } },
+    vroc: { name: '成交量變動率 VROC', cat: 'vol', params: [LEN(14)], outputs: [{ n: 'VROC' }], levels: [0], calc: function (c, p) {
+      var n = len(p.len); return [c.v.map(function (v, i) { return i >= n && c.v[i - n] ? 100 * (v - c.v[i - n]) / c.v[i - n] : NaN; })];
+    } },
+    wad: { name: '威廉累積派發 Williams A/D', cat: 'vol', params: [], outputs: [{ n: 'WAD' }], calc: function (c) {
+      var o = arr(c.n), s = 0;
+      for (var i = 1; i < c.n; i++) { var pc = c.c[i - 1], th = Math.max(c.h[i], pc), tl = Math.min(c.l[i], pc); s += c.c[i] > pc ? c.c[i] - tl : c.c[i] < pc ? c.c[i] - th : 0; o[i] = s; }
+      return [o];
+    } },
+    bwmfi: { name: '市場促進指數 BW MFI', cat: 'vol', params: [], outputs: [{ n: 'MFI', t: 'hist' }], calc: function (c) {
+      return [c.v.map(function (v, i) { return v ? (c.h[i] - c.l[i]) / v * 1e6 : NaN; })];
+    } },
+    klinger: { name: '克林格量能 Klinger', cat: 'vol', params: [P('fast', '快', 34), P('slow', '慢', 55), P('sig', '訊號', 13)], outputs: [{ n: 'KVO' }, { n: '訊號' }], levels: [0], calc: function (c, p) {
+      var sv = c.v.map(function (v, i) { return i ? (c.hlc3[i] >= c.hlc3[i - 1] ? v : -v) : NaN; });
+      var k = sub(ema(sv, p.fast), ema(sv, p.slow)); return [k, ema(k, p.sig)];
+    } },
+    vol24: { name: '24小時成交量', cat: 'vol', params: [], outputs: [{ n: '24h 量' }], calc: function (c, p, s, ctx) {
+      var n = Math.max(1, Math.round(86400 / (ctx.tfSec || 3600))); return [sum(c.v, n)];
+    } },
+    relvol: { name: '同時段相對成交量', cat: 'vol', params: [P('days', '比較幾天', 10, 1, 60)], outputs: [{ n: '倍數', t: 'hist' }], levels: [1], calc: function (c, p, s, ctx) {
+      // 跟過去幾天「同一個時段」的平均量比較（UTC），1 = 一樣多
+      var tf = ctx.tfSec || 3600, out = arr(c.n), hist = {};
+      if (tf >= 86400) { var m = sma(c.v, p.days); return [c.v.map(function (v, i) { return i && m[i - 1] ? v / m[i - 1] : NaN; })]; }
+      for (var i = 0; i < c.n; i++) {
+        var slot = Math.floor((c.t[i] % 86400) / tf), h = hist[slot] || (hist[slot] = []);
+        if (h.length) { var a = 0; h.forEach(function (x) { a += x; }); a /= h.length; out[i] = a ? c.v[i] / a : NaN; }
+        h.push(c.v[i]); if (h.length > p.days) h.shift();
+      }
+      return [out];
+    } },
+    updown: { name: '上漲／下跌量 Up/Down Volume', cat: 'vol', params: [], outputs: [{ n: '上漲量', t: 'hist' }, { n: '下跌量', t: 'hist' }], levels: [0], calc: function (c) {
+      return [c.v.map(function (v, i) { return c.c[i] >= c.o[i] ? v : 0; }), c.v.map(function (v, i) { return c.c[i] < c.o[i] ? -v : 0; })];
+    } },
+
+    /* ----- 買賣量（ATAS 類）：幣安有真的主動買賣量，其他交易所用 K 線估算 ----- */
+    delta: { name: 'Delta（主動買－主動賣）', cat: 'flow', params: [], outputs: [{ n: 'Delta', t: 'hist' }], levels: [0], calc: function (c) {
+      var b = buyVol(c); return [c.v.map(function (v, i) { return 2 * b[i] - v; })];
+    } },
+    cumdelta: { name: '累積 Delta CVD', cat: 'flow', params: [P('per', '重置（0 不重置、1 日、2 週、3 月）', 0, 0, 3)], outputs: [{ n: 'CVD' }], calc: function (c, p) {
+      var b = buyVol(c), o = arr(c.n), s = 0, k = null;
+      for (var i = 0; i < c.n; i++) { if (p.per) { var kk = periodKey(c.t[i], p.per); if (kk !== k) { k = kk; s = 0; } } s += 2 * b[i] - c.v[i]; o[i] = s; }
+      return [o];
+    } },
+    bsvol: { name: '主動買量／主動賣量', cat: 'flow', params: [], outputs: [{ n: '買量', t: 'hist' }, { n: '賣量', t: 'hist' }], calc: function (c) {
+      var b = buyVol(c); return [b.slice(), c.v.map(function (v, i) { return -(v - b[i]); })];
+    } },
+    bsratio: { name: '買賣量比', cat: 'flow', params: [LEN(1)], outputs: [{ n: '買/賣' }], levels: [1], calc: function (c, p) {
+      var b = buyVol(c), sb = sum(b, p.len), sv = sum(c.v, p.len); return [sb.map(function (v, i) { var sl = sv[i] - v; return sl > 0 ? v / sl : NaN; })];
+    } },
+    deltapct: { name: 'Delta百分比', cat: 'flow', params: [], outputs: [{ n: 'Delta %', t: 'hist' }], levels: [0], calc: function (c) {
+      var b = buyVol(c); return [c.v.map(function (v, i) { return v ? 100 * (2 * b[i] - v) / v : NaN; })];
+    } }
+  };
+  // 只在少數 K 線上有值的標記點：畫大一點
+  ['fractals', 'pivothl', 'candles', 'insidebar', 'macross'].forEach(function (k) { MORE[k].outputs.forEach(function (o) { if (o.t === 'dots') o.sparse = true; }); });
+  Object.keys(MORE).forEach(function (k) { DEFS[k] = MORE[k]; });
+
   var CATS = [
-    ['ma', '均線'], ['band', '通道'], ['trend', '趨勢'], ['osc', '震盪'], ['vol', '成交量'], ['volat', '波動'], ['tw', '台灣常用'], ['custom', '自訂']
+    ['ma', '均線'], ['band', '通道'], ['trend', '趨勢'], ['level', '價位（樞紐、費波那契）'], ['osc', '震盪'], ['cycle', '週期（艾勒斯）'], ['vol', '成交量'], ['flow', '買賣量／Delta'], ['volat', '波動'], ['pattern', 'K 線型態'], ['tw', '台灣常用'], ['custom', '自訂']
   ];
 
   /* ---------- 一組指標一起算（指標可以疊在前面的指標上） ---------- */

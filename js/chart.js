@@ -27,9 +27,6 @@
     { color: '#b5b5b5', lineStyle: 2 },
     { color: '#7a7a7a', lineStyle: 1 }
   ];
-  var FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
-  var FIBEXT = [0, 0.382, 0.618, 1, 1.272, 1.618, 2, 2.618];
-  var ONE_PT = ['hline', 'vline', 'hray', 'text'], THREE_PT = ['channel', 'fibext', 'pitchfork', 'long', 'short'];
   var TIME_TYPES = ['candle', 'hollow', 'bar', 'line', 'area', 'baseline', 'heikin'];
   var SCALE_MODE = { normal: 0, log: 1, percent: 2, indexed: 3 };
   var STUDY_COLORS = ['#f2c94c', '#56ccf2', '#bb6bd9', '#6fcf97', '#f2994a', '#eb5757', '#e0e0e0', '#9b9b9b'];
@@ -142,7 +139,7 @@
     chart: null, series: {}, streams: [], layers: {}, alertLines: [],
     opts: null, byEx: {}, full: [], view: [], tArr: [], main: null, used: [],
     token: 0, pending: false, agg: null, timer: null,
-    tool: { mode: null, a: null, hover: null },
+    tool: { mode: null, pts: [], hover: null, sel: null, drag: null, justDragged: 0 }, drawEdit: false,
     replay: { active: false, idx: 0, playing: false, speed: 1, timer: null },
     vp: null, vpKey: '', vpAt: 0,
     listeners: []
@@ -150,6 +147,7 @@
 
   function mount(chartEl, legendEl, noteEl) {
     state.el = chartEl; state.legendEl = legendEl; state.noteEl = noteEl;
+    bindDrag(chartEl);
   }
   function emit() { state.listeners.forEach(function (fn) { try { fn(); } catch (e) {} }); }
 
@@ -821,162 +819,88 @@
     });
   }
 
-  /* 畫線 */
-  function drawingsList() {
-    if (Store.data.settings.hideDrawings) return [];
+  /* 畫線：3.3 起交給 draw.js（約 80 種工具）。這裡負責換算座標、點圖表、拖曳編輯、復原。
+   * 存法跟以前一樣：Store.data.drawings['BTC/USDT'] 是一個陣列，每條線的點用真實時間（秒）和價格記。 */
+  var DR = window.Draw;
+  function allDrawings() {
+    if (!state.opts) return [];
     var d = Store.data.drawings[pairKey()];
     return Array.isArray(d) ? d : [];
   }
-  function P2(q) { return q ? { x: timeToX(q.t), y: priceToY(q.p) } : null; }
-  function okP(q) { return q && q.x !== null && q.y !== null && isFinite(q.x) && isFinite(q.y); }
-  function hexA(hex, a) {
-    var h = /^#([0-9a-f]{6})$/i.exec(hex || '');
-    if (!h) return 'rgba(232,232,232,' + a + ')';
-    var n = parseInt(h[1], 16);
-    return 'rgba(' + (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255) + ',' + a + ')';
-  }
-  // 直線延伸到畫面邊緣：回傳兩端點
-  function extend(a, b, W, both) {
-    var dx = b.x - a.x, dy = b.y - a.y;
-    if (Math.abs(dx) < 1e-6) return [{ x: a.x, y: both ? -1e4 : a.y }, { x: a.x, y: dy >= 0 ? 1e4 : -1e4 }];
-    var k = dy / dx, x0 = both ? 0 : a.x, x1 = dx > 0 ? W : 0;
-    if (!both && dx < 0) x0 = a.x;
-    if (both) return [{ x: 0, y: a.y + (0 - a.x) * k }, { x: W, y: a.y + (W - a.x) * k }];
-    return [{ x: x0, y: a.y + (x0 - a.x) * k }, { x: x1, y: a.y + (x1 - a.x) * k }];
-  }
-  // 每種畫線的幾何：線段（給畫圖和點選）、方框（點進去算點到）
-  function shapes(d, W, H) {
-    var a = P2(d.a), b = P2(d.b), c = P2(d.c), sg = [], boxes = [], fills = [], labels = [], dashed = [];
-    var add = function (p, q) { if (okP(p) && okP(q)) sg.push([p.x, p.y, q.x, q.y]); };
-    if (!okP(a) && d.type !== 'vline') return null;
-    switch (d.type) {
-      case 'hline': if (a.y === null) return null; add({ x: 0, y: a.y }, { x: W, y: a.y }); labels.push([4, a.y - 3, fmtPrice(d.a.p), 'left']); break;
-      case 'vline': if (!a || a.x === null) return null; sg.push([a.x, 0, a.x, H]); break;
-      case 'hray': add(a, { x: W, y: a.y }); labels.push([a.x + 3, a.y - 3, fmtPrice(d.a.p), 'left']); break;
-      case 'text': boxes.push([a.x - 4, a.y - 16, a.x + 8 + Math.min(240, String(d.text || '').length * 12), a.y + 4]); break;
-      default:
-        if (!okP(b)) return null;
-        if (d.type === 'trend' || d.type === 'arrow') add(a, b);
-        else if (d.type === 'ray') { var e = extend(a, b, W, false); add(e[0], e[1]); }
-        else if (d.type === 'xline') { var e2 = extend(a, b, W, true); add(e2[0], e2[1]); }
-        else if (d.type === 'rect' || d.type === 'measure') {
-          var l = Math.min(a.x, b.x), r = Math.max(a.x, b.x), t = Math.min(a.y, b.y), bt = Math.max(a.y, b.y);
-          add({ x: l, y: t }, { x: r, y: t }); add({ x: l, y: bt }, { x: r, y: bt }); add({ x: l, y: t }, { x: l, y: bt }); add({ x: r, y: t }, { x: r, y: bt });
-          boxes.push([l, t, r, bt]); fills.push([l, t, r, bt, 0.08, null]);
-        } else if (d.type === 'fib') {
-          var x0 = Math.min(a.x, b.x);
-          FIB.forEach(function (rr) {
-            var p = d.b.p + (d.a.p - d.b.p) * rr, y = priceToY(p);
-            if (y === null) return;
-            add({ x: x0, y: y }, { x: W, y: y });
-            labels.push([x0 + 3, y - 3, (rr * 100).toFixed(1) + '%  ' + fmtPrice(p), 'left']);
-          });
-          dashed.push([a.x, a.y, b.x, b.y]);
-        } else if (THREE_PT.indexOf(d.type) >= 0) {
-          if (!okP(c)) { add(a, b); break; }
-          if (d.type === 'channel') {
-            var k = b.x === a.x ? 0 : (b.y - a.y) / (b.x - a.x), off = c.y - (a.y + (c.x - a.x) * k);
-            add(a, b); add({ x: a.x, y: a.y + off }, { x: b.x, y: b.y + off });
-            dashed.push([a.x, a.y + off / 2, b.x, b.y + off / 2]);
-            fills.push(['poly', [a.x, a.y, b.x, b.y, b.x, b.y + off, a.x, a.y + off], 0.07]);
-          } else if (d.type === 'fibext') {
-            var mv = d.b.p - d.a.p, xs = Math.min(c.x, b.x);
-            add(a, b); add(b, c);
-            FIBEXT.forEach(function (rr) {
-              var pp = d.c.p + mv * rr, yy = priceToY(pp);
-              if (yy === null) return;
-              add({ x: xs, y: yy }, { x: W, y: yy });
-              labels.push([xs + 3, yy - 3, (rr * 100).toFixed(1) + '%  ' + fmtPrice(pp), 'left']);
-            });
-          } else if (d.type === 'pitchfork') {
-            var m = { x: (b.x + c.x) / 2, y: (b.y + c.y) / 2 };
-            var me = extend(a, m, W, false); add(a, me[1]);
-            var dx = m.x - a.x, dy = m.y - a.y, far = dx === 0 ? 0 : (W - b.x) / dx;
-            if (dx > 0) { add(b, { x: b.x + dx * Math.max(0, far), y: b.y + dy * Math.max(0, far) }); far = (W - c.x) / dx; add(c, { x: c.x + dx * Math.max(0, far), y: c.y + dy * Math.max(0, far) }); }
-            add(b, c);
-          } else if (d.type === 'long' || d.type === 'short') {
-            var x1 = Math.max(b.x, c.x, a.x + 40), entry = a.y;
-            boxes.push([a.x, Math.min(entry, b.y), x1, Math.max(entry, b.y)]);
-            boxes.push([a.x, Math.min(entry, c.y), x1, Math.max(entry, c.y)]);
-            fills.push([a.x, Math.min(entry, b.y), x1, Math.max(entry, b.y), 0.22, 'win']);
-            fills.push([a.x, Math.min(entry, c.y), x1, Math.max(entry, c.y), 0.22, 'loss']);
-            add({ x: a.x, y: entry }, { x: x1, y: entry });
-            var risk = Math.abs(d.a.p - d.c.p), rew = Math.abs(d.b.p - d.a.p);
-            labels.push([a.x + 4, b.y + (b.y < entry ? 12 : -4), '目標 ' + fmtPrice(d.b.p) + '（' + pctStr(d.a.p, d.b.p) + '）', 'left']);
-            labels.push([a.x + 4, c.y + (c.y < entry ? 12 : -4), '停損 ' + fmtPrice(d.c.p) + '（' + pctStr(d.a.p, d.c.p) + '）', 'left']);
-            labels.push([a.x + 4, entry - 4, (d.type === 'long' ? '做多 ' : '做空 ') + fmtPrice(d.a.p) + (risk ? '　報酬風險比 ' + (rew / risk).toFixed(2) : ''), 'left']);
-          }
-        }
-    }
-    return { sg: sg, boxes: boxes, fills: fills, labels: labels, dashed: dashed, a: a, b: b };
+  function drawingsList() {
+    if (Store.data.settings.hideDrawings) return [];
+    return allDrawings().filter(function (d) { return !d.hidden; });
   }
   function pctStr(from, to) { var x = from ? (to - from) / from * 100 : 0; return (x >= 0 ? '+' : '') + x.toFixed(2) + '%'; }
-  function drawOne(ctx, d, W, H, temp) {
-    var g = shapes(d, W, H);
-    if (!g) return;
-    var color = d.color || Store.data.settings.drawColor || '#e8e8e8', cc = col();
-    ctx.strokeStyle = temp ? hexA(color, 0.6) : color;
-    ctx.fillStyle = color;
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash(temp ? [4, 3] : []);
-    ctx.font = '10px -apple-system, sans-serif'; ctx.textBaseline = 'alphabetic';
-    g.fills.forEach(function (f) {
-      if (f[0] === 'poly') {
-        var q = f[1]; ctx.fillStyle = hexA(color, f[2]);
-        ctx.beginPath(); ctx.moveTo(q[0], q[1]); for (var i = 2; i < q.length; i += 2) ctx.lineTo(q[i], q[i + 1]); ctx.closePath(); ctx.fill();
-        return;
+  // 主圖窗格的大小（不含下方指標窗格和右邊價格軸）
+  function paneSize() {
+    var W = state.el ? state.el.clientWidth : 1000, H = state.el ? state.el.clientHeight : 600;
+    try {
+      if (state.chart) {
+        W = state.chart.timeScale().width() || W;
+        var ps = state.chart.panes();
+        if (ps && ps[0] && ps[0].getHeight) H = ps[0].getHeight() || H;
       }
-      ctx.fillStyle = f[5] === 'win' ? 'rgba(' + cc.buyRGB + ',' + f[4] + ')' : f[5] === 'loss' ? 'rgba(' + cc.sellRGB + ',' + f[4] + ')' : hexA(color, f[4]);
-      ctx.fillRect(f[0], f[1], f[2] - f[0], f[3] - f[1]);
-    });
-    ctx.beginPath();
-    g.sg.forEach(function (q) { ctx.moveTo(q[0], q[1]); ctx.lineTo(q[2], q[3]); });
-    ctx.stroke();
-    if (g.dashed.length) {
-      ctx.setLineDash([3, 3]); ctx.beginPath();
-      g.dashed.forEach(function (q) { ctx.moveTo(q[0], q[1]); ctx.lineTo(q[2], q[3]); });
-      ctx.stroke(); ctx.setLineDash(temp ? [4, 3] : []);
-    }
-    if (d.type === 'arrow' && okP(g.a) && okP(g.b)) {
-      var ang = Math.atan2(g.b.y - g.a.y, g.b.x - g.a.x), L = 11;
-      ctx.beginPath(); ctx.moveTo(g.b.x, g.b.y);
-      ctx.lineTo(g.b.x - L * Math.cos(ang - 0.45), g.b.y - L * Math.sin(ang - 0.45));
-      ctx.lineTo(g.b.x - L * Math.cos(ang + 0.45), g.b.y - L * Math.sin(ang + 0.45));
-      ctx.closePath(); ctx.fillStyle = ctx.strokeStyle; ctx.fill();
-    }
-    ctx.fillStyle = color;
-    g.labels.forEach(function (lb) { ctx.textAlign = lb[3]; ctx.fillText(lb[2], lb[0], lb[1]); });
-    if (d.type === 'measure' && okP(g.a) && okP(g.b)) {
-      var ia = timeToLogical(d.a.t), ib = timeToLogical(d.b.t);
-      var bars = ia === null || ib === null ? 0 : Math.round(Math.abs(ib - ia));
-      var txt = pctStr(d.a.p, d.b.p) + '　' + fmtPrice(d.b.p - d.a.p) + '　' + bars + ' 根';
-      ctx.font = '12px -apple-system, sans-serif';
-      var tw = ctx.measureText(txt).width, mx = (g.a.x + g.b.x) / 2, my = Math.min(g.a.y, g.b.y) - 8;
-      ctx.fillStyle = 'rgba(0,0,0,0.8)'; ctx.fillRect(mx - tw / 2 - 5, my - 14, tw + 10, 18);
-      ctx.fillStyle = d.b.p >= d.a.p ? cc.buyTxt : cc.sellTxt; ctx.textAlign = 'center'; ctx.fillText(txt, mx, my);
-    }
-    if (d.type === 'text' && okP(g.a)) {
-      ctx.font = '13px -apple-system, "PingFang TC", sans-serif'; ctx.textAlign = 'left';
-      var t2 = String(d.text || ''), w2 = ctx.measureText(t2).width;
-      ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(g.a.x - 3, g.a.y - 15, w2 + 8, 19);
-      ctx.fillStyle = color; ctx.fillText(t2, g.a.x + 1, g.a.y);
-    }
-    ctx.setLineDash([]);
+    } catch (e) {}
+    return { W: W, H: H };
+  }
+  function leftW() {
+    try { return state.chart ? state.chart.priceScale('left').width() || 0 : 0; } catch (e) { return 0; }
+  }
+  // 給 draw.js 的「畫布」：時間價格和畫面座標互換，以及取一段 K 線（含 Delta）
+  function makeCv(W, H) {
+    var dl = null, v = state.view;
+    return {
+      W: W, H: H, tf: tfSec(), lastT: v.length ? v[v.length - 1].time : 0,
+      x: function (t) { var r = timeToX(t); return r === null || !isFinite(r) ? null : r; },
+      y: function (p) { var r = priceToY(p); return r === null || !isFinite(r) ? null : r; },
+      t: function (x) { return xToTime(x); },
+      p: function (y) { return yToPrice(y); },
+      fmt: fmtPrice,
+      bars: function (a, b) {
+        var ia = timeToLogical(a), ib = timeToLogical(b);
+        return ia === null || ib === null ? 0 : Math.round(Math.abs(ib - ia));
+      },
+      range: function (a, b) {
+        if (!dl) dl = deltas();
+        var lo = Math.min(a, b), hi = Math.max(a, b), out = [];
+        for (var i = 0; i < v.length; i++) {
+          var c = v[i];
+          if (c.time < lo) continue;
+          if (c.time > hi) break;
+          out.push({ time: c.time, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume, delta: dl[i] ? dl[i].v : null });
+        }
+        return out;
+      }
+    };
+  }
+  function drawCv() { var s = paneSize(); return makeCv(s.W, s.H); }
+  function findDrawing(id) {
+    var arr = allDrawings();
+    for (var i = 0; i < arr.length; i++) if (arr[i].id === id) return arr[i];
+    return null;
   }
   function drawDrawings(ctx, size) {
-    var W = size.width, H = size.height;
-    drawingsList().forEach(function (d) { drawOne(ctx, d, W, H, false); });
-    var t = state.tool;
-    if (t.a && t.mode) {
-      [t.a, t.b].forEach(function (q) {
-        if (!q) return;
+    if (!DR) return;
+    var cv = makeCv(size.width, size.height), cc = col(), defC = Store.data.settings.drawColor || '#e8e8e8', t = state.tool;
+    drawingsList().forEach(function (d) {
+      var dd = t.drag && t.drag.id === d.id && t.drag.cur ? t.drag.cur : d;
+      try { DR.render(ctx, dd, DR.geom(dd, cv), { color: defC, sel: t.sel === d.id, cc: cc }); } catch (e) { if (window.console) console.error(e); }
+    });
+    // 畫筆正在畫
+    if (t.drag && t.drag.id === '__free' && t.drag.cur) DR.render(ctx, t.drag.cur, DR.geom(t.drag.cur, cv), { color: defC, cc: cc });
+    // 正在點的線：已點的點和跟著手指的預覽
+    if (t.mode && DR.byId[t.mode] && t.pts.length) {
+      var n = DR.need(t.mode), arr = t.pts.slice();
+      if (t.hover && (n < 0 || arr.length < n)) arr.push(t.hover);
+      var tmp = DR.setPts({ type: t.mode, text: DR.byId[t.mode].text ? (t.mode === 'emoji' ? '🙂' : '文字') : undefined, color: Store.data.settings.drawColor }, arr);
+      try { if (arr.length >= 2 || n === 1) DR.render(ctx, tmp, DR.geom(tmp, cv), { color: defC, temp: true, cc: cc }); } catch (e) {}
+      ctx.save(); ctx.fillStyle = '#fff'; ctx.strokeStyle = '#2962ff'; ctx.lineWidth = 2;
+      t.pts.forEach(function (q) {
         var x = timeToX(q.t), y = priceToY(q.p);
-        if (x !== null && y !== null) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); }
+        if (x !== null && y !== null) { ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
       });
-      if (t.hover) {
-        var tmp = t.b ? { type: t.mode, a: t.a, b: t.b, c: t.hover } : { type: THREE_PT.indexOf(t.mode) >= 0 ? 'trend' : t.mode, a: t.a, b: t.hover };
-        drawOne(ctx, tmp, W, H, true);
-      }
+      ctx.restore();
     }
   }
   function distSeg(px, py, x1, y1, x2, y2) {
@@ -985,28 +909,76 @@
     var cx = x1 + u * dx, cy = y1 + u * dy;
     return Math.sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy));
   }
+  // 點到哪條線：已選取的線優先，其次是最近的一條（16 像素內，手指比較好點）
   function hitDrawing(px, py) {
-    var W = state.el ? state.el.clientWidth : 1000, H = state.el ? state.el.clientHeight : 600;
-    var best = null, bd = 16;
+    if (!DR) return null;
+    var cv = drawCv(), best = null, bd = 16, sel = state.tool.sel;
     drawingsList().forEach(function (d) {
-      var g = shapes(d, W, H), dist = Infinity;
+      var g; try { g = DR.geom(d, cv); } catch (e) { return; }
       if (!g) return;
-      g.sg.forEach(function (q) { dist = Math.min(dist, distSeg(px, py, q[0], q[1], q[2], q[3])); });
-      g.boxes.forEach(function (bx) { if (px >= bx[0] && px <= bx[2] && py >= bx[1] && py <= bx[3]) dist = Math.min(dist, 6); });
+      var dist = DR.hit(g, px, py);
+      if (d.id === sel && DR.hitHandle(g, px, py, 16) >= 0) dist = 0;
+      if (d.id === sel) dist -= 3;
       if (dist < bd) { bd = dist; best = d; }
     });
     return best;
   }
+  // 磁鐵：靠近 K 線的開高低收時吸過去
+  function snapPt(px, py, time, price) {
+    var P = { t: Math.round(time), p: +(+price).toPrecision(10) };
+    if (!Store.data.settings.drawMagnet || !state.view.length) return P;
+    var L = timeToLogical(time);
+    if (L === null) return P;
+    var i = Math.max(0, Math.min(state.view.length - 1, Math.round(L)));
+    var c = state.view[i], best = null, bd = 30;
+    [c.open, c.high, c.low, c.close].forEach(function (v) {
+      var y = priceToY(v);
+      if (y !== null && Math.abs(y - py) < bd) { bd = Math.abs(y - py); best = v; }
+    });
+    if (best === null) return P;
+    return { t: c.srcTime || c.time, p: best };
+  }
 
-  /* ---------- 點圖表：畫線、刪線、設警報、選回放起點 ---------- */
+  /* 復原：每次改動前記下這個幣的畫線 */
+  var undoStack = [];
+  function pushUndo() {
+    var pk = pairKey();
+    undoStack.push({ pk: pk, s: JSON.stringify(Store.data.drawings[pk] || []) });
+    if (undoStack.length > 30) undoStack.shift();
+  }
+  function hasUndo() { if (!state.opts) return false; var pk = pairKey(); return undoStack.some(function (u) { return u.pk === pk; }); }
+  function undoDrawing() {
+    if (!state.opts) return false;
+    var pk = pairKey();
+    for (var i = undoStack.length - 1; i >= 0; i--) {
+      if (undoStack[i].pk !== pk) continue;
+      var arr = JSON.parse(undoStack[i].s);
+      undoStack.splice(i, 1);
+      if (arr.length) Store.data.drawings[pk] = arr; else delete Store.data.drawings[pk];
+      Store.save();
+      if (state.tool.sel && !findDrawing(state.tool.sel)) state.tool.sel = null;
+      requestLayers(); emit();
+      return true;
+    }
+    return false;
+  }
+
+  /* ---------- 點圖表：畫線、選取、刪線、設警報、選回放起點 ---------- */
   function onClick(param) {
     var t = state.tool;
-    if (!t.mode || !param || !param.point) return;
+    if (!param || !param.point) return;
     if (param.paneIndex !== undefined && param.paneIndex !== 0) return;
+    if (t.justDragged && Date.now() - t.justDragged < 350) return;
     var px = param.point.x, py = param.point.y;
+    if (!t.mode) {
+      // 沒選工具：畫線面板開著時，點線就選取它，點空白就取消選取
+      if (!state.drawEdit) { if (t.sel) { t.sel = null; requestLayers(); emit(); } return; }
+      var h = hitDrawing(px, py), id = h ? h.id : null;
+      if (id !== t.sel) { t.sel = id; requestLayers(); emit(); }
+      return;
+    }
     var time = xToTime(px), price = yToPrice(py);
     if (time === null || price === null) return;
-    var P = { t: Math.round(time), p: +price.toPrecision(10) };
     var pk = pairKey();
     if (t.mode === 'replay-pick') {
       var L = Math.round(state.chart.timeScale().coordinateToLogical(px));
@@ -1028,33 +1000,65 @@
     if (t.mode === 'erase') {
       var hit = hitDrawing(px, py);
       if (hit) {
-        var arr = Store.data.drawings[pk] || [];
-        var i = arr.indexOf(hit);
-        if (i >= 0) { arr.splice(i, 1); if (!arr.length) delete Store.data.drawings[pk]; Store.save(); }
-        requestLayers();
+        if (hit.locked) { if (window.App) App.toast('這條線鎖住了，先解鎖才能刪'); return; }
+        deleteDrawing(hit.id);
       } else if (window.App) App.toast('沒點到線，再點靠近一點');
       return;
     }
-    if (t.mode === 'text') {
-      var mode = t.mode;
-      var ask = window.App && App.ask ? App.ask('要寫什麼字？', '') : Promise.resolve(window.prompt('要寫什麼字？', ''));
-      ask.then(function (txt) {
-        txt = String(txt || '').trim().slice(0, 80);
-        if (txt && state.tool.mode === mode) saveDrawing({ type: 'text', a: P, text: txt });
-      });
+    if (!DR || !DR.byId[t.mode]) return;
+    var P = snapPt(px, py, time, price);
+    var n = DR.need(t.mode);
+    if (n === 0) return; // 畫筆用拖的
+    if (n < 0) {
+      // 點數不固定：再點一下最後一點（或按「完成這條線」）就結束
+      if (t.pts.length >= 2) {
+        var last = t.pts[t.pts.length - 1], lx2 = timeToX(last.t), ly2 = priceToY(last.p);
+        if (lx2 !== null && ly2 !== null && Math.sqrt((lx2 - px) * (lx2 - px) + (ly2 - py) * (ly2 - py)) < 14) { finishDrawing(); return; }
+      }
+      t.pts.push(P); t.hover = null;
+      if (t.pts.length >= 60) finishDrawing(); else { requestLayers(); emit(); }
       return;
     }
-    if (ONE_PT.indexOf(t.mode) >= 0) { saveDrawing({ type: t.mode, a: P }); return; }
-    if (!t.a) { t.a = P; t.hover = null; requestLayers(); emit(); return; }
-    if (THREE_PT.indexOf(t.mode) >= 0 && !t.b) { t.b = P; t.hover = null; requestLayers(); emit(); return; }
-    var dr = { type: t.mode, a: t.a, b: t.b || P };
-    if (t.b) dr.c = P;
-    saveDrawing(dr);
-    t.a = null; t.b = null; t.hover = null;
-    emit();
+    t.pts.push(P); t.hover = null;
+    if (t.pts.length < n) { requestLayers(); emit(); return; }
+    completeDrawing(t.mode, t.pts.slice());
+  }
+  function completeDrawing(mode, arr) {
+    var t = state.tool;
+    t.pts = []; t.hover = null;
+    var d = DR.setPts({ type: mode }, arr);
+    if (DR.byId[mode].text) {
+      var q = mode === 'emoji' ? '要放什麼表情或符號？（例如 🚀 ⚠️ ✅ ❌）' : mode === 'callout' ? '標註框要寫什麼字？（可以留空）' : '要寫什麼字？';
+      var long = /^(note|callout|comment)$/.test(mode) && window.App && App.askLong;
+      var ask = long ? App.askLong(q, '') : window.App && App.ask ? App.ask(q, mode === 'emoji' ? '🚀' : '') : Promise.resolve(window.prompt(q, ''));
+      requestLayers(); emit();
+      return ask.then(function (txt) {
+        txt = String(txt || '').trim().slice(0, 300);
+        if (!txt && mode !== 'callout') return null;
+        if (txt) d.text = txt;
+        saveDrawing(d); afterSave(d);
+        return d;
+      });
+    }
+    saveDrawing(d); afterSave(d);
+    return Promise.resolve(d);
+  }
+  // 畫完：預設跟 TradingView 一樣回到選取，並選取剛畫好的線；開了「連續畫」就繼續用同一個工具
+  function afterSave(d) {
+    var t = state.tool;
+    if (!Store.data.settings.drawStay) { t.mode = null; t.sel = d.id; }
+    requestLayers(); emit();
+  }
+  function finishDrawing() {
+    var t = state.tool;
+    if (!t.mode || !DR || !DR.byId[t.mode]) return false;
+    if (DR.need(t.mode) < 0 && t.pts.length >= 2) { completeDrawing(t.mode, t.pts.slice()); return true; }
+    t.pts = []; t.hover = null; requestLayers(); emit();
+    return false;
   }
   function saveDrawing(d) {
     var pk = pairKey();
+    pushUndo();
     d.id = 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     var dc = Store.data.settings.drawColor;
     if (dc && dc !== '#e8e8e8') d.color = dc;
@@ -1063,16 +1067,177 @@
     if (Store.data.drawings[pk].length > 300) Store.data.drawings[pk].shift();
     Store.save();
     requestLayers();
+    return d;
   }
   function setTool(mode) {
-    state.tool.mode = mode; state.tool.a = null; state.tool.b = null; state.tool.hover = null;
+    var t = state.tool;
+    t.mode = mode; t.pts = []; t.hover = null; t.drag = null; t.justDragged = 0;
+    if (mode) t.sel = null;
     requestLayers();
     emit();
   }
-  function clearDrawings() {
-    delete Store.data.drawings[pairKey()];
-    Store.save();
+  function setDrawEdit(on) {
+    state.drawEdit = !!on;
+    if (!on) { state.tool.sel = null; state.tool.drag = null; }
     requestLayers();
+  }
+  function selectDrawing(id) { state.tool.sel = id && findDrawing(id) ? id : null; requestLayers(); emit(); }
+  function selectedDrawing() { return state.tool.sel ? findDrawing(state.tool.sel) : null; }
+  // 改一條線的設定（顏色、粗細、鎖定…）。值給 null 就是拿掉那個設定
+  function updateDrawing(id, patch) {
+    var d = findDrawing(id);
+    if (!d) return null;
+    pushUndo();
+    Object.keys(patch).forEach(function (k) {
+      if (k === 'id' || k === 'type') return;
+      if (patch[k] === null || patch[k] === undefined || patch[k] === '') delete d[k]; else d[k] = patch[k];
+    });
+    Store.save(); requestLayers(); emit();
+    return d;
+  }
+  function deleteDrawing(id) {
+    var pk = pairKey(), arr = Store.data.drawings[pk] || [];
+    var i = arr.findIndex(function (d) { return d.id === id; });
+    if (i < 0) return false;
+    pushUndo();
+    arr.splice(i, 1);
+    if (!arr.length) delete Store.data.drawings[pk];
+    if (state.tool.sel === id) state.tool.sel = null;
+    Store.save(); requestLayers(); emit();
+    return true;
+  }
+  function duplicateDrawing(id) {
+    var d = findDrawing(id);
+    if (!d) return null;
+    var c = DR.moved(d, tfSec() * 5, 0);
+    delete c.id; delete c.locked;
+    saveDrawing(c);
+    state.tool.sel = c.id; requestLayers(); emit();
+    return c;
+  }
+  function lockAll(on) {
+    var arr = allDrawings();
+    if (!arr.length) return;
+    pushUndo();
+    arr.forEach(function (d) { if (on) d.locked = true; else delete d.locked; });
+    Store.save(); requestLayers(); emit();
+  }
+  function clearDrawings() {
+    if (!allDrawings().length) return;
+    pushUndo();
+    delete Store.data.drawings[pairKey()];
+    state.tool.sel = null;
+    Store.save();
+    requestLayers(); emit();
+  }
+
+  /* ---------- 拖曳：畫筆、移動整條線、拖控制點 ----------
+   * 在圖表外層先攔截（capture），拖線時不讓圖表跟著平移。只在畫線面板開著時作用。 */
+  var cap = null;
+  function evPt(e) {
+    var p = e.touches && e.touches.length ? e.touches[0] : e.changedTouches && e.changedTouches.length ? e.changedTouches[0] : e;
+    if (!state.el || p.clientX === undefined) return null;
+    var r = state.el.getBoundingClientRect(), s = paneSize();
+    var x = p.clientX - r.left - leftW(), y = p.clientY - r.top;
+    return { x: x, y: y, inside: x >= 0 && x <= s.W && y >= 0 && y <= s.H };
+  }
+  function block(e) {
+    e.stopPropagation();
+    if (e.cancelable && e.type !== 'pointerdown' && e.type !== 'mousedown') e.preventDefault();
+  }
+  function onDown(e) {
+    if (cap) { block(e); return; }
+    var t = state.tool;
+    if (!state.chart || !DR || !state.drawEdit) return;
+    if (e.button !== undefined && e.button > 0 && e.type !== 'touchstart') return;
+    var q = evPt(e);
+    if (!q || !q.inside) return;
+    var time = xToTime(q.x), price = yToPrice(q.y);
+    if (time === null || price === null) return;
+    var P = { t: Math.round(time), p: +price.toPrecision(10) };
+    if (t.mode && DR.byId[t.mode] && DR.need(t.mode) === 0) {
+      cap = { kind: 'free', pts: [P], last: q, mode: t.mode };
+      t.drag = { id: '__free', cur: DR.setPts({ type: t.mode, color: Store.data.settings.drawColor }, [P, P]) };
+    } else if (!t.mode) {
+      var cv = drawCv(), target = null, hIdx = -1;
+      var sel = t.sel ? findDrawing(t.sel) : null;
+      if (sel && !sel.hidden && !Store.data.settings.hideDrawings) {
+        var g = DR.geom(sel, cv);
+        hIdx = DR.hitHandle(g, q.x, q.y, 18);
+        if (hIdx >= 0 || DR.hit(g, q.x, q.y) < 14) target = sel;
+      }
+      if (!target) { target = hitDrawing(q.x, q.y); hIdx = -1; }
+      if (!target) return;
+      if (t.sel !== target.id) { t.sel = target.id; requestLayers(); emit(); }
+      if (target.locked) return; // 鎖住的線可以選取，但不能拖
+      cap = { kind: hIdx >= 0 && target.type !== 'brush' && target.type !== 'highlighter' ? 'handle' : 'move', id: target.id, idx: hIdx, orig: JSON.parse(JSON.stringify(target)), start: P, last: q, moved: false };
+    } else return;
+    block(e);
+  }
+  function onMove(e) {
+    if (!cap) return;
+    block(e);
+    var q = evPt(e);
+    if (!q) return;
+    var t = state.tool, time = xToTime(q.x), price = yToPrice(q.y);
+    if (time === null || price === null) return;
+    if (Math.abs(q.x - cap.last.x) + Math.abs(q.y - cap.last.y) < 3) return;
+    cap.last = q; cap.moved = true;
+    if (cap.kind === 'free') {
+      cap.pts.push({ t: Math.round(time), p: +price.toPrecision(10) });
+      if (cap.pts.length > 3000) cap.pts.shift();
+      t.drag.cur = DR.setPts({ type: cap.mode, color: Store.data.settings.drawColor }, cap.pts);
+    } else if (cap.kind === 'handle') {
+      var P = snapPt(q.x, q.y, time, price), arr = DR.pts(cap.orig);
+      arr[cap.idx] = P;
+      t.drag = { id: cap.id, cur: DR.setPts(JSON.parse(JSON.stringify(cap.orig)), arr) };
+    } else {
+      t.drag = { id: cap.id, cur: DR.moved(cap.orig, time - cap.start.t, price - cap.start.p) };
+    }
+    if (state.layers.draw) state.layers.draw.request();
+  }
+  function onUp(e) {
+    if (!cap) return;
+    block(e);
+    var c = cap, t = state.tool;
+    cap = null;
+    var cur = t.drag && t.drag.cur;
+    t.drag = null;
+    t.justDragged = Date.now();
+    if (c.kind === 'free') {
+      var arr = DR.thin(c.pts, 2, drawCv());
+      if (arr.length >= 2) { var d = DR.setPts({ type: c.mode }, arr); saveDrawing(d); afterSave(d); }
+      else { requestLayers(); emit(); }
+      return;
+    }
+    if (!c.moved || !cur) { t.justDragged = 0; requestLayers(); return; }
+    var pk = pairKey(), list = Store.data.drawings[pk] || [];
+    var i = list.findIndex(function (d) { return d.id === c.id; });
+    if (i >= 0) {
+      pushUndo();
+      cur.id = c.id;
+      list[i] = cur;
+      Store.save();
+    }
+    requestLayers(); emit();
+  }
+  function bindDrag(el) {
+    if (!el || el._drawBound) return;
+    el._drawBound = true;
+    var opt = { capture: true, passive: false };
+    var hasPointer = !!window.PointerEvent;
+    if (hasPointer) {
+      el.addEventListener('pointerdown', onDown, opt);
+      window.addEventListener('pointermove', onMove, opt);
+      window.addEventListener('pointerup', onUp, opt);
+    }
+    // 觸控和滑鼠事件：拖曳時一律攔下，不讓圖表平移；沒有 pointer 事件的舊瀏覽器用它們來拖
+    el.addEventListener('touchstart', function (e) { if (cap || !hasPointer) onDown(e); }, opt);
+    el.addEventListener('mousedown', function (e) { if (cap || !hasPointer) onDown(e); }, opt);
+    window.addEventListener('touchmove', function (e) { if (cap) onMove(e); }, opt);
+    window.addEventListener('mousemove', function (e) { if (cap && !hasPointer) onMove(e); else if (cap) block(e); }, opt);
+    window.addEventListener('touchend', function (e) { if (cap) onUp(e); }, opt);
+    window.addEventListener('mouseup', function (e) { if (cap && !hasPointer) onUp(e); else if (cap) block(e); }, opt);
   }
 
   /* ---------- 回放 ---------- */
@@ -1205,7 +1370,7 @@
         var common = { priceFormat: sp, priceLineVisible: false, lastValueVisible: !r.overlay && k === 0, crosshairMarkerVisible: false, title: '' };
         var se;
         if (pl.type === 'hist') se = chart.addSeries(LWC.HistogramSeries, Object.assign(common, { color: color }), pi);
-        else if (pl.type === 'dots') se = chart.addSeries(LWC.LineSeries, Object.assign(common, { color: color, lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 1.5 }), pi);
+        else if (pl.type === 'dots') se = chart.addSeries(LWC.LineSeries, Object.assign(common, { color: color, lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: pl.sparse ? 3 : 1.5 }), pi);
         else se = chart.addSeries(LWC.LineSeries, Object.assign(common, { color: color, lineWidth: 1, lineType: pl.type === 'step' ? 1 : 0 }), pi);
         se._color = color;
         list.push(se);
@@ -1370,9 +1535,9 @@
         var rt = param.time !== undefined ? param.time - TZ_SHIFT : null;
         state.crossFns.forEach(function (fn) { try { fn(rt); } catch (e) {} });
       }
-      if (state.tool.mode && state.tool.a && param && param.point && (param.paneIndex === undefined || param.paneIndex === 0)) {
+      if (state.tool.mode && state.tool.pts.length && param && param.point && (param.paneIndex === undefined || param.paneIndex === 0)) {
         var tt = xToTime(param.point.x), pp = yToPrice(param.point.y);
-        if (tt !== null && pp !== null) { state.tool.hover = { t: tt, p: pp }; state.layers.draw.request(); }
+        if (tt !== null && pp !== null) { state.tool.hover = snapPt(param.point.x, param.point.y, tt, pp); state.layers.draw.request(); }
       }
     });
     chart.subscribeClick(onClick);
@@ -1645,7 +1810,7 @@
     state.token++;
     closeStreams();
     stopReplay(true);
-    state.tool.mode = null; state.tool.a = null;
+    state.tool.mode = null; state.tool.pts = []; state.tool.sel = null; state.tool.drag = null;
     clearInterval(state.timer);
     destroyChart();
   }
@@ -1719,6 +1884,8 @@
   return {
     mount: mount, show: show, restyle: restyle, hide: hide, _state: state, precisionFor: precisionFor,
     setTool: setTool, clearDrawings: clearDrawings, refreshAlertLines: refreshAlertLines,
+    draw: { setEdit: setDrawEdit, finish: finishDrawing, select: selectDrawing, selected: selectedDrawing, update: updateDrawing, remove: deleteDrawing,
+      duplicate: duplicateDrawing, lockAll: lockAll, undo: undoDrawing, hasUndo: hasUndo, list: allDrawings, cv: drawCv },
     replay: { start: function () { setTool('replay-pick'); }, play: playReplay, pause: pauseReplay, step: stepReplay, speed: setReplaySpeed, stop: function () { stopReplay(false); } },
     onChange: function (fn) { state.listeners.push(fn); },
     onCrosshair: function (fn) { state.crossFns = fn ? [fn] : []; },
@@ -1726,7 +1893,7 @@
     setCrosshairTime: setCrosshairTime, setTimeRange: setTimeRange,
     exportCSV: exportCSV, screenshot: screenshot,
     requestLayers: requestLayers,
-    _t: { timeToX: timeToX, xToTime: xToTime, timeToLogical: timeToLogical, logicalToTime: logicalToTime, spacing: spacing, computeVP: computeVP, deltas: deltas, onClick: onClick, hitDrawing: hitDrawing, shapes: shapes }
+    _t: { timeToX: timeToX, xToTime: xToTime, timeToLogical: timeToLogical, logicalToTime: logicalToTime, spacing: spacing, computeVP: computeVP, deltas: deltas, onClick: onClick, hitDrawing: hitDrawing, completeDrawing: completeDrawing, down: onDown, move: onMove, up: onUp }
   };
   } // makeChart
 

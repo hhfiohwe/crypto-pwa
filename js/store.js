@@ -220,21 +220,40 @@
     // 3.0 新增
     'vline', 'hray', 'xline', 'arrow', 'channel', 'fibext', 'pitchfork', 'measure', 'long', 'short', 'text'];
   var ONE_PT = ['hline', 'vline', 'hray', 'text'], THREE_PT = ['channel', 'fibext', 'pitchfork', 'long', 'short'];
+  // 3.3 起畫線工具改由 draw.js 定義（約 80 種）。舊版的 16 種照舊認得；
+  // 萬一 draw.js 沒載入，也不會把新種類的線刪掉，只檢查基本格式。
   function sanitizeDrawings(obj) {
     var out = {};
     if (!obj || typeof obj !== 'object') return out;
+    var D = typeof window !== 'undefined' && window.Draw && window.Draw.valid ? window.Draw : null;
+    var pt = function (q) { return q && isFinite(q.t) && isFinite(q.p); };
     Object.keys(obj).forEach(function (k) {
       if (!Array.isArray(obj[k])) return;
       var arr = obj[k].filter(function (d) {
-        var pt = function (q) { return q && isFinite(q.t) && isFinite(q.p); };
-        if (!d || !d.id || DRAW_TYPES.indexOf(d.type) < 0 || !pt(d.a)) return false;
-        if (ONE_PT.indexOf(d.type) < 0 && !pt(d.b)) return false;
-        if (THREE_PT.indexOf(d.type) >= 0 && !pt(d.c)) return false;
-        if (d.type === 'text' && (typeof d.text !== 'string' || !d.text.trim())) return false;
-        if (d.text !== undefined) d.text = String(d.text).slice(0, 80);
+        if (!d || typeof d !== 'object' || !d.id || typeof d.type !== 'string') return false;
+        if (D) { if (!D.valid(d)) return false; }
+        else {
+          if (DRAW_TYPES.indexOf(d.type) >= 0) {
+            if (!pt(d.a)) return false;
+            if (ONE_PT.indexOf(d.type) < 0 && !pt(d.b)) return false;
+            if (THREE_PT.indexOf(d.type) >= 0 && !pt(d.c)) return false;
+            if (d.type === 'text' && (typeof d.text !== 'string' || !d.text.trim())) return false;
+          } else if (!/^[a-z0-9]{1,20}$/.test(d.type) || !pt(d.a)) return false;
+          if (d.m !== undefined && (!Array.isArray(d.m) || !d.m.every(pt))) return false;
+        }
+        if (d.text !== undefined) d.text = String(d.text).slice(0, 300);
         if (d.color !== undefined && !/^#[0-9a-f]{6}$/i.test(d.color)) delete d.color;
+        if (d.w !== undefined && !(d.w >= 0.5 && d.w <= 6)) delete d.w;
+        if (d.dash !== undefined && ['s', 'd', 'o'].indexOf(d.dash) < 0) delete d.dash;
+        if (d.fill !== undefined && !(d.fill >= 0 && d.fill <= 1)) delete d.fill;
+        if (d.ext !== undefined && ['n', 'r', 'l', 'b'].indexOf(d.ext) < 0) delete d.ext;
+        if (d.lv !== undefined && (typeof d.lv !== 'string' || d.lv.length > 160)) delete d.lv;
+        if (d.size !== undefined && !(d.size >= 8 && d.size <= 60)) delete d.size;
+        if (d.locked !== undefined && d.locked !== true) delete d.locked;
+        if (d.hidden !== undefined && d.hidden !== true) delete d.hidden;
+        if (Array.isArray(d.m) && d.m.length > 2000) d.m = d.m.slice(0, 2000);
         return true;
-      }).slice(0, 300);
+      }).slice(-300);
       if (arr.length) out[k] = arr;
     });
     return out;
@@ -372,7 +391,7 @@
   }
 
   // 舊版 App 上傳的設定沒有 3.0 的欄位（版面、指標庫…）：保留本機的，不要被預設值蓋掉
-  var NEW_SETTING_KEYS = ['activeList', 'mainListName', 'watchSort', 'chartType', 'scaleMode', 'invertScale', 'renkoBox', 'rangePct', 'compare', 'studies', 'layout', 'drawColor', 'hideDrawings', 'screener'];
+  var NEW_SETTING_KEYS = ['activeList', 'mainListName', 'watchSort', 'chartType', 'scaleMode', 'invertScale', 'renkoBox', 'rangePct', 'compare', 'studies', 'layout', 'drawColor', 'hideDrawings', 'screener', 'drawFav', 'drawRecent', 'drawMagnet', 'drawStay', 'studyFav', 'studyRecent'];
   function keepNewSettings(rs, remoteRaw) {
     var raw = remoteRaw && remoteRaw.settings && typeof remoteRaw.settings === 'object' ? remoteRaw.settings : {};
     NEW_SETTING_KEYS.forEach(function (k) { if (raw[k] === undefined && data.settings[k] !== undefined) rs[k] = data.settings[k]; });

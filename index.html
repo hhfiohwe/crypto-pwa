@@ -130,30 +130,33 @@
           </div>
         </div>
         <div class="row scroll tool-bar hidden" id="draw-bar">
-          <div class="seg" id="seg-draw" role="group" aria-label="畫線工具">
-            <button type="button" data-v="trend">趨勢線</button>
-            <button type="button" data-v="hline">水平線</button>
-            <button type="button" data-v="hray">水平射線</button>
-            <button type="button" data-v="vline">垂直線</button>
-            <button type="button" data-v="ray">射線</button>
-            <button type="button" data-v="xline">延長線</button>
-            <button type="button" data-v="arrow">箭頭</button>
-            <button type="button" data-v="channel">平行通道</button>
-            <button type="button" data-v="rect">方框</button>
-            <button type="button" data-v="measure">測量</button>
-            <button type="button" data-v="fib">斐波那契</button>
-            <button type="button" data-v="fibext">斐波延伸</button>
-            <button type="button" data-v="pitchfork">叉子線</button>
-            <button type="button" data-v="long">做多</button>
-            <button type="button" data-v="short">做空</button>
-            <button type="button" data-v="text">文字</button>
-            <button type="button" data-v="alert">點圖設警報</button>
-            <button type="button" data-v="erase">刪除</button>
-          </div>
+          <button type="button" class="btn sm primary" id="btn-draw-all">全部工具</button>
+          <div class="seg" id="seg-draw" role="group" aria-label="常用畫線工具"></div>
+          <button type="button" class="btn sm primary hidden" id="btn-draw-finish">完成這條線</button>
           <label class="color-pick" aria-label="畫線顏色"><input type="color" id="draw-color" value="#e8e8e8"></label>
+          <button type="button" class="btn sm" id="btn-draw-magnet">磁鐵</button>
+          <button type="button" class="btn sm" id="btn-draw-stay">連續畫</button>
+          <button type="button" class="btn sm" id="btn-draw-undo">復原</button>
+          <button type="button" class="btn sm" id="btn-draw-objs">物件清單</button>
           <button type="button" class="btn sm" id="btn-draw-hide">隱藏畫線</button>
           <button type="button" class="btn sm danger" id="btn-draw-clear">全部清除</button>
           <button type="button" class="btn sm" id="btn-draw-done">完成</button>
+        </div>
+        <div class="row scroll tool-bar hidden" id="draw-edit">
+          <span class="de-name" id="de-name"></span>
+          <label class="color-pick" aria-label="這條線的顏色"><input type="color" id="de-color" value="#e8e8e8"></label>
+          <select id="de-w" aria-label="粗細"><option value="1">細</option><option value="1.5">一般</option><option value="2.5">粗</option><option value="4">很粗</option></select>
+          <select id="de-dash" aria-label="線型"><option value="s">實線</option><option value="d">虛線</option><option value="o">點線</option></select>
+          <select id="de-fill" aria-label="填色"><option value="">預設填色</option><option value="0">不填色</option><option value="0.1">淡</option><option value="0.25">中</option><option value="0.45">深</option></select>
+          <select id="de-ext" aria-label="延伸"><option value="n">不延伸</option><option value="r">往右延伸</option><option value="l">往左延伸</option><option value="b">兩邊延伸</option></select>
+          <select id="de-size" aria-label="字的大小"><option value="10">小字</option><option value="13">中字</option><option value="16">大字</option><option value="24">特大</option><option value="36">超大</option></select>
+          <button type="button" class="btn sm" id="de-text">改文字</button>
+          <button type="button" class="btn sm" id="de-lv">改比例</button>
+          <button type="button" class="btn sm" id="de-lock">鎖定</button>
+          <button type="button" class="btn sm" id="de-hide">隱藏</button>
+          <button type="button" class="btn sm" id="de-dup">複製</button>
+          <button type="button" class="btn sm danger" id="de-del">刪除</button>
+          <button type="button" class="btn sm" id="de-close">取消選取</button>
         </div>
         <div class="draw-hint hidden" id="draw-hint"></div>
         <div class="row scroll tool-bar hidden" id="replay-bar">
@@ -335,6 +338,7 @@
   <button id="update-banner" class="update-banner hidden" type="button">有新版本，點這裡更新（資料會保留）</button>
 
   <script src="vendor/lightweight-charts.standalone.production.js"></script>
+  <script src="js/draw.js"></script>
   <script src="js/store.js"></script>
   <script src="js/indicators.js"></script>
   <script src="js/exchanges.js"></script>

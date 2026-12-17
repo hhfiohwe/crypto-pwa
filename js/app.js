@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '3.2.1';
+  var APP_VERSION = '3.3.0';
   var Ex = window.Exchanges;
   var $ = function (id) { return document.getElementById(id); };
 
@@ -181,6 +181,10 @@
   }
 
   function newListId() { return 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
+  function askLong(text, value) {
+    return dialog(text, [{ label: '取消', value: false }, { label: '確定', value: true, primary: true }], { input: true, value: value || '' })
+      .then(function (r) { return r.value ? String(r.text || '').trim() : null; });
+  }
   function ask(text, value) {
     return dialog(text, [{ label: '取消', value: false }, { label: '確定', value: true, primary: true }], { input: true, value: value || '', single: true })
       .then(function (r) { return r.value ? String(r.text || '').trim() : null; });
@@ -865,11 +869,15 @@
   }
 
   /* ---------- 指標庫 ---------- */
-  var stFilter = { q: '', cat: '' };
+  var stPick = { q: '', open: {} };
+  var STUDY_FAV_DEF = ['ema', 'sma', 'bb', 'vwap', 'vol', 'rsi', 'macd', 'stoch'];
   function studyId() { return 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
   function openStudies() {
     var D = Studies.DEFS;
-    var render = function () {
+    var items = Object.keys(D).filter(function (k) { return k !== 'formula'; }).map(function (k) {
+      return { id: k, name: D[k].name, cats: [D[k].cat], sub: D[k].overlay ? '主圖' : '下方窗格', kw: k };
+    });
+    var mineHtml = function () {
       var list = S().studies;
       var mine = list.length ? '<ul class="plain-list st-mine">' + list.map(function (st, i) {
         var bad = !D[st.type];
@@ -879,33 +887,15 @@
           '<button type="button" class="btn sm" data-hide="' + i + '">' + (st.hidden ? '顯示' : '隱藏') + '</button>' +
           '<button type="button" class="btn sm danger" data-del="' + i + '">刪除</button></span></li>';
       }).join('') + '</ul>' : '<p class="hint">還沒加指標。從下面選一個，加在全部的圖上。</p>';
-      var q = stFilter.q.toLowerCase();
-      var keys = Object.keys(D).filter(function (k) {
-        if (k === 'formula') return false;
-        if (stFilter.cat && D[k].cat !== stFilter.cat) return false;
-        return !q || (k + ' ' + D[k].name).toLowerCase().indexOf(q) >= 0;
-      });
-      var html = '<h3 class="sub">已加入（' + list.length + '/12）</h3>' + mine +
+      return '<h3 class="sub">已加入（' + list.length + '/12）</h3>' + mine +
         '<div class="btn-row"><button type="button" class="btn" id="st-formula">＋ 自訂公式指標</button></div>' +
-        '<h3 class="sub">指標庫（' + Studies.count + ' 種）</h3>' +
-        '<input id="st-q" type="search" placeholder="搜尋，例如 布林、RSI、KD" value="' + esc(stFilter.q) + '">' +
-        '<div class="chips">' + [['', '全部']].concat(Studies.CATS.filter(function (c) { return c[0] !== 'custom'; })).map(function (c) {
-          return '<button type="button" class="chip' + (stFilter.cat === c[0] ? ' on' : '') + '" data-cat="' + c[0] + '">' + c[1] + '</button>';
-        }).join('') + '</div>' +
-        '<ul class="plain-list st-lib">' + keys.map(function (k) {
-          return '<li data-add="' + k + '"><span>' + esc(D[k].name) + '</span><small>' + (D[k].overlay ? '主圖' : '下方窗格') + '</small></li>';
-        }).join('') + (keys.length ? '' : '<li class="hint">找不到</li>') + '</ul>';
-      sheet('指標庫', html, function (root) {
-        root.querySelector('#st-q').oninput = function () { stFilter.q = this.value; var pos = this.selectionStart; render(); var el = $('st-q'); el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) {} };
-        root.querySelectorAll('[data-cat]').forEach(function (b) { b.onclick = function () { stFilter.cat = b.dataset.cat; render(); }; });
-        root.querySelectorAll('[data-add]').forEach(function (li) {
-          li.onclick = function () {
-            if (S().studies.length >= 12) { toast('最多加 12 個指標'); return; }
-            S().studies.push({ id: studyId(), type: li.dataset.add, params: {} });
-            Store.save(); restyleAll(); render();
-            toast('已加入 ' + D[li.dataset.add].name);
-          };
-        });
+        '<h3 class="sub">指標庫（' + Studies.count + ' 種）</h3>';
+    };
+    pickerSheet({
+      title: '指標庫', items: items, cats: Studies.CATS.filter(function (c) { return c[0] !== 'custom'; }),
+      favKey: 'studyFav', favDef: STUDY_FAV_DEF, recentKey: 'studyRecent', state: stPick,
+      top: mineHtml,
+      bindTop: function (root, render) {
         root.querySelectorAll('[data-del]').forEach(function (b) {
           b.onclick = function () {
             var st = S().studies[+b.dataset.del];
@@ -919,9 +909,15 @@
         });
         root.querySelectorAll('[data-edit]').forEach(function (b) { b.onclick = function () { editStudy(+b.dataset.edit); }; });
         root.querySelector('#st-formula').onclick = function () { editFormula(-1); };
-      });
-    };
-    render();
+      },
+      onPick: function (id, render) {
+        if (S().studies.length >= 12) { toast('最多加 12 個指標'); return; }
+        S().studies.push({ id: studyId(), type: id, params: {} });
+        Store.save(); restyleAll(); render();
+        toast('已加入 ' + D[id].name);
+      },
+      note: '標「買賣量／Delta」的指標：幣安的 K 線有真的主動買量；其他交易所和合併資料沒有，改用 K 線收盤位置估算。'
+    });
   }
   function srcLabel(src) {
     if (!/^st:/.test(src)) return Studies.SOURCES[src] || src;
@@ -943,7 +939,7 @@
       S().studies.slice(0, i).forEach(function (x) {
         var d2 = Studies.DEFS[x.type];
         if (!d2) return;
-        var n = x.type === 'formula' ? 6 : d2.outputs.length;
+        var n = Math.min(10, x.type === 'formula' ? 6 : d2.outputs.length); // 儲存格式只認得第 0～9 條線
         for (var k = 0; k < n; k++) {
           var v = 'st:' + x.id + ':' + k;
           if (x.type !== 'formula' && !d2.outputs[k]) continue;
@@ -1007,57 +1003,224 @@
     });
   }
 
+  /* ---------- 分類選單：搜尋、常用（星號）、最近使用、依分類收合 ----------
+   * 畫線工具和指標庫共用。常用、最近用過存在設定裡，所以會跟著備份匯出、匯入。 */
+  function favList(key, def) {
+    var a = S()[key];
+    return Array.isArray(a) ? a.filter(function (x) { return typeof x === 'string' && x.length <= 30; }) : (def || []).slice();
+  }
+  function toggleFav(key, id, def) {
+    var a = favList(key, def), i = a.indexOf(id);
+    if (i >= 0) a.splice(i, 1); else a.push(id);
+    S()[key] = a.slice(0, 40);
+    Store.save();
+    return i < 0;
+  }
+  function pushRecent(key, id) {
+    var a = favList(key, []).filter(function (x) { return x !== id; });
+    a.unshift(id);
+    S()[key] = a.slice(0, 8);
+    Store.save({ keepTime: true });
+  }
+  // 長按 500 毫秒（手機、滑鼠都可以）：觸發 fn，並讓接下來的點擊不算數
+  function onLongPress(el, fn) {
+    var timer = null, sx = 0, sy = 0;
+    var stop = function () { clearTimeout(timer); timer = null; };
+    el.addEventListener('pointerdown', function (e) {
+      sx = e.clientX; sy = e.clientY; stop(); lpSwallow = false;
+      timer = setTimeout(function () { timer = null; lpSwallow = true; try { if (navigator.vibrate) navigator.vibrate(15); } catch (er) {} fn(); }, 500);
+    });
+    el.addEventListener('pointermove', function (e) { if (timer && Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 10) stop(); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (n) { el.addEventListener(n, stop); });
+    el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  }
+  // 長按觸發後，放開手指時的那一下點擊不算（畫面已重畫，點擊可能落在新的那一列上，所以用全域旗標）
+  var lpSwallow = false;
+  function wasLongPress() { if (lpSwallow) { lpSwallow = false; return true; } return false; }
+  // o: { title, items:[{id,name,cats:[],sub}], cats:[[id,name]], favKey, favDef, recentKey, state:{q,open:{}}, onPick(id), top(html), bindTop(root), note }
+  function pickerSheet(o) {
+    var st = o.state;
+    if (!st.open) st.open = {};
+    var byId = {};
+    o.items.forEach(function (it) { byId[it.id] = it; });
+    var render = function () {
+      var favs = favList(o.favKey, o.favDef).filter(function (id) { return byId[id]; });
+      var recent = favList(o.recentKey, []).filter(function (id) { return byId[id]; });
+      var row = function (it) {
+        var on = favs.indexOf(it.id) >= 0;
+        return '<li class="pk-row" data-id="' + esc(it.id) + '"><span class="pk-name">' + esc(it.name) + (it.sub ? '<small>' + esc(it.sub) + '</small>' : '') + '</span>' +
+          '<button type="button" class="pk-star' + (on ? ' on' : '') + '" data-star="' + esc(it.id) + '" aria-label="' + (on ? '從常用移除' : '加到常用') + '">' + (on ? '★' : '☆') + '</button></li>';
+      };
+      var list = function (arr) { return '<ul class="plain-list pk-list">' + arr.map(row).join('') + '</ul>'; };
+      var q = (st.q || '').trim().toLowerCase(), html = (o.top ? o.top() : '');
+      html += '<input id="pk-q" type="search" placeholder="搜尋名稱" value="' + esc(st.q || '') + '">';
+      html += '<p class="hint">點名稱就使用。點右邊的 ☆，或長按名稱，加到常用；常用的會排在最前面。</p>';
+      if (q) {
+        var hits = o.items.filter(function (it) { return (it.id + ' ' + it.name + ' ' + (it.sub || '') + ' ' + (it.kw || '')).toLowerCase().indexOf(q) >= 0; });
+        html += '<h3 class="sub">搜尋結果（' + hits.length + '）</h3>' + (hits.length ? list(hits) : '<p class="hint">找不到，換個字試試。</p>');
+      } else {
+        html += '<h3 class="sub">★ 常用（' + favs.length + '）</h3>' + (favs.length ? list(favs.map(function (id) { return byId[id]; })) : '<p class="hint">還沒有常用的。點 ☆ 加進來。</p>');
+        if (recent.length) html += '<h3 class="sub">最近用過</h3>' + list(recent.map(function (id) { return byId[id]; }));
+        o.cats.forEach(function (c) {
+          var its = o.items.filter(function (it) { return it.cats.indexOf(c[0]) >= 0; });
+          if (!its.length) return;
+          html += '<details class="pk-cat" data-cat="' + esc(c[0]) + '"' + (st.open[c[0]] ? ' open' : '') + '><summary>' + esc(c[1]) + '<small>' + its.length + '</small></summary>' + list(its) + '</details>';
+        });
+      }
+      if (o.note) html += '<p class="hint">' + o.note + '</p>';
+      var body = $('sheet-body'), sc = body.scrollTop;
+      sheet(o.title, html, function (root) {
+        body.scrollTop = sc;
+        if (o.bindTop) o.bindTop(root, render);
+        var qi = root.querySelector('#pk-q');
+        qi.oninput = function () { st.q = this.value; var pos = this.selectionStart; render(); var el = $('pk-q'); el.focus(); try { el.setSelectionRange(pos, pos); } catch (e) {} };
+        root.querySelectorAll('details.pk-cat').forEach(function (d) { d.addEventListener('toggle', function () { st.open[d.dataset.cat] = d.open; }); });
+        root.querySelectorAll('.pk-row').forEach(function (li) {
+          var id = li.dataset.id;
+          onLongPress(li, function () { var on = toggleFav(o.favKey, id, o.favDef); toast(on ? '已加到常用：' + byId[id].name : '已從常用移除：' + byId[id].name); render(); });
+          li.onclick = function (e) {
+            if (e.target.closest('[data-star]') || wasLongPress()) return;
+            pushRecent(o.recentKey, id);
+            st.q = ''; // 選好之後清掉搜尋字，下次打開看到完整選單
+            o.onPick(id, render);
+          };
+        });
+        root.querySelectorAll('[data-star]').forEach(function (b) {
+          b.onclick = function (e) { e.stopPropagation(); toggleFav(o.favKey, b.dataset.star, o.favDef); render(); if (o.onFav) o.onFav(); };
+        });
+      });
+    };
+    render();
+    return render;
+  }
+
   /* ---------- 圖表工具：畫線、警報、回放 ---------- */
   var toolPanel = null; // 'draw' | 'replay' | null
+  var DRAW_FAV_DEF = ['trend', 'hline', 'hray', 'ray', 'channel', 'rect', 'fib', 'fibext', 'long', 'short', 'measure', 'text', 'brush'];
+  var DRAW_LV = ['fib', 'fibext', 'fibchannel', 'fibtime', 'fibfan', 'fibtimeext', 'fibcircle', 'fibarc', 'fibwedge', 'pitchfan'];
+  var DRAW_SPECIAL = { alert: '點圖設警報', erase: '點線刪除' };
   var DRAW_HINT = {
-    hline: '點圖表上的位置，畫一條水平線。',
-    vline: '點圖表上的時間，畫一條垂直線。',
-    hray: '點一下，從那裡往右畫一條水平線。',
-    trend: '點兩下：第一下是起點，第二下是終點。',
-    ray: '點兩下：起點和方向，線會一直延伸到右邊。',
-    xline: '點兩下：線會往左右兩邊一直延伸。',
-    arrow: '點兩下：從第一下指向第二下。',
-    channel: '點三下：先點兩下畫一條線，第三下決定通道寬度。',
-    rect: '點兩下：方框的兩個對角。',
-    measure: '點兩下：量出兩點之間漲跌多少、幾根 K 線。',
-    fib: '點兩下：先點高點（或低點），再點低點（或高點）。',
-    fibext: '點三下：起漲點、高點、回檔低點（做空反過來）。',
-    pitchfork: '點三下：起點、第一個轉折、第二個轉折。',
-    long: '點三下：進場價、目標價、停損價。',
-    short: '點三下：進場價、目標價、停損價。',
-    text: '點圖表上的位置，再輸入文字。',
     alert: '點圖表上的價位，就用那個價格設警報。',
-    erase: '點一下要刪除的線。',
+    erase: '點一下要刪除的線（刪錯可以按「復原」）。',
     'replay-pick': '點圖表上的一根 K 線，從那裡開始回放。'
   };
+  var drawPick = { q: '', open: {} };
+  function drawName(id) { return DRAW_SPECIAL[id] || (Draw.byId[id] ? Draw.byId[id].name : id); }
   function closeTools() {
     if (toolPanel === 'replay') AC().replay.stop();
     toolPanel = null;
-    cells.forEach(function (c) { if (c) c.view.setTool(null); });
+    cells.forEach(function (c) { if (c) { c.view.setTool(null); if (c.view.draw) c.view.draw.setEdit(false); } });
     renderToolState();
   }
+  function useDrawTool(id) {
+    if (Draw.byId[id]) pushRecent('drawRecent', id);
+    AC().setTool(id);
+  }
+  function renderDrawBar(mode) {
+    var favs = favList('drawFav', DRAW_FAV_DEF).filter(function (id) { return Draw.byId[id]; });
+    var rec = favList('drawRecent', []).filter(function (id) { return Draw.byId[id] && favs.indexOf(id) < 0; }).slice(0, 4);
+    var ids = favs.concat(rec, ['alert', 'erase']);
+    if (mode && ids.indexOf(mode) < 0 && (Draw.byId[mode] || DRAW_SPECIAL[mode])) ids.unshift(mode);
+    var key = ids.join(',') + '|' + mode + '|' + favs.length;
+    var seg = $('seg-draw');
+    if (seg.dataset.key === key) return;
+    seg.dataset.key = key;
+    seg.innerHTML = ids.map(function (id) {
+      var cls = (id === mode ? 'on' : '') + (favs.indexOf(id) < 0 && !DRAW_SPECIAL[id] ? ' rec' : '');
+      return '<button type="button" data-v="' + id + '" class="' + cls.trim() + '">' + (favs.indexOf(id) >= 0 ? '' : '') + esc(drawName(id)) + '</button>';
+    }).join('');
+  }
   function renderToolState() {
-    var cs = AC()._state;
-    var mode = cs.tool.mode;
+    var cs = AC()._state, dr = AC().draw;
+    var mode = cs.tool.mode, sel = toolPanel === 'draw' && !mode && dr ? dr.selected() : null;
     document.querySelectorAll('#seg-tools button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === toolPanel); });
     $('draw-bar').classList.toggle('hidden', toolPanel !== 'draw');
     $('replay-bar').classList.toggle('hidden', toolPanel !== 'replay');
-    document.querySelectorAll('#seg-draw button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === mode); });
+    if (toolPanel === 'draw') renderDrawBar(mode);
     $('draw-color').value = S().drawColor || '#e8e8e8';
     $('btn-draw-hide').textContent = S().hideDrawings ? '顯示畫線' : '隱藏畫線';
+    $('btn-draw-magnet').classList.toggle('on', !!S().drawMagnet);
+    $('btn-draw-stay').classList.toggle('on', !!S().drawStay);
+    $('btn-draw-undo').disabled = !(dr && dr.hasUndo());
+    var tool = mode && window.Draw && Draw.byId[mode], n = tool ? tool.n : 0, k = cs.tool.pts ? cs.tool.pts.length : 0;
+    $('btn-draw-finish').classList.toggle('hidden', !(tool && n < 0 && k >= 2));
     var hint = '';
     if (mode) {
-      hint = DRAW_HINT[mode] || '';
-      if (cs.tool.b) hint = '已點兩下，再點第三下完成。';
-      else if (cs.tool.a) hint = /^(channel|fibext|pitchfork|long|short)$/.test(mode) ? '已點第一下，再點兩下完成。' : '已點第一下，再點一下完成。';
+      hint = tool ? tool.hint : DRAW_HINT[mode] || '';
+      if (tool && n > 0 && k > 0) hint = '已點 ' + k + ' 下，還要點 ' + (n - k) + ' 下。' + (S().drawMagnet ? '（磁鐵開著，會吸到開高低收）' : '');
+      else if (tool && n < 0 && k > 0) hint = '已點 ' + k + ' 點。' + (k >= 2 ? '再點一次最後一點，或按「完成這條線」。' : '');
+    } else if (toolPanel === 'draw') {
+      hint = sel ? (sel.locked ? '這條線鎖住了，要先解鎖才能移動。' : '拖白色控制點改形狀，拖線本身可以整條移動。') : '點上面的工具開始畫；點已畫好的線可以選取、移動、改顏色。';
     }
     $('draw-hint').textContent = hint;
     $('draw-hint').classList.toggle('hidden', !hint);
+    renderDrawEdit(sel);
     var r = cs.replay;
     $('replay-label').textContent = r.active ? '回放中' : '先點圖表選起點';
     $('rp-play').textContent = r.playing ? '暫停' : '播放';
     ['rp-back', 'rp-play', 'rp-fwd'].forEach(function (id) { $(id).disabled = !r.active; });
     document.querySelectorAll('#seg-speed button').forEach(function (b) { b.classList.toggle('on', +b.dataset.v === r.speed); });
+  }
+  // 選取一條線時的編輯列
+  function renderDrawEdit(d) {
+    var bar = $('draw-edit');
+    bar.classList.toggle('hidden', !d);
+    if (!d) { bar.dataset.id = ''; return; }
+    var tool = Draw.byId[d.type] || {};
+    bar.dataset.id = d.id;
+    $('de-name').textContent = tool.name || d.type;
+    $('de-color').value = d.color || S().drawColor || '#e8e8e8';
+    var w = String(d.w || 1.5);
+    $('de-w').value = ['1', '1.5', '2.5', '4'].indexOf(w) >= 0 ? w : '1.5';
+    $('de-dash').value = d.dash || 's';
+    $('de-fill').value = d.fill === undefined ? '' : String(d.fill);
+    if ($('de-fill').value !== (d.fill === undefined ? '' : String(d.fill))) $('de-fill').value = '';
+    $('de-ext').classList.toggle('hidden', !tool.ext);
+    $('de-ext').value = d.ext || 'n';
+    $('de-size').classList.toggle('hidden', !tool.text);
+    $('de-size').value = String(d.size || (d.type === 'emoji' ? 24 : 13));
+    if (!$('de-size').value) $('de-size').value = '13';
+    $('de-text').classList.toggle('hidden', !tool.text);
+    $('de-lv').classList.toggle('hidden', DRAW_LV.indexOf(d.type) < 0);
+    $('de-lock').textContent = d.locked ? '解鎖' : '鎖定';
+  }
+  function drawSel() { var id = $('draw-edit').dataset.id; return id ? AC().draw.selected() : null; }
+  function drawPatch(p) { var d = drawSel(); if (d) AC().draw.update(d.id, p); }
+  function openDrawPicker() {
+    var items = Draw.TOOLS.map(function (t) {
+      return { id: t.id, name: t.name, cats: Draw.catsOf(t.id), sub: t.n > 0 ? '點 ' + t.n + ' 下' : t.n === 0 ? '按住拖' : '點多下', kw: t.hint };
+    });
+    pickerSheet({
+      title: '畫線工具（' + items.length + ' 種）', items: items, cats: Draw.CATS, favKey: 'drawFav', favDef: DRAW_FAV_DEF, recentKey: 'drawRecent', state: drawPick,
+      onPick: function (id) { closeSheet(); AC().setTool(id); renderToolState(); },
+      onFav: function () { $('seg-draw').dataset.key = ''; renderToolState(); },
+      note: '成交量分佈、VWAP、失衡區這類工具用圖上已下載的 K 線計算；合併多家交易所時，Delta 有一部分是估算。'
+    });
+  }
+  function openDrawObjects() {
+    var render = function () {
+      var arr = AC().draw.list().slice().reverse();
+      var html = arr.length ? '<ul class="plain-list">' + arr.map(function (d) {
+        var tm = d.a ? new Date(d.a.t * 1000) : null;
+        var when = tm ? (tm.getMonth() + 1) + '/' + tm.getDate() + ' ' + ('0' + tm.getHours()).slice(-2) + ':' + ('0' + tm.getMinutes()).slice(-2) : '';
+        return '<li><span' + (d.hidden ? ' class="muted"' : '') + '>' + esc(drawName(d.type)) + (d.text ? '「' + esc(String(d.text).slice(0, 12)) + '」' : '') + ' <small>' + when + (d.locked ? '　已鎖定' : '') + '</small></span>' +
+          '<span class="btns"><button type="button" class="btn sm" data-sel="' + d.id + '">選取</button>' +
+          '<button type="button" class="btn sm" data-hid="' + d.id + '">' + (d.hidden ? '顯示' : '隱藏') + '</button>' +
+          '<button type="button" class="btn sm" data-lock="' + d.id + '">' + (d.locked ? '解鎖' : '鎖定') + '</button>' +
+          '<button type="button" class="btn sm danger" data-del="' + d.id + '">刪除</button></span></li>';
+      }).join('') + '</ul>' : '<p class="hint">這個幣還沒有畫線。</p>';
+      if (arr.length) html += '<div class="btn-row"><button type="button" class="btn" id="do-lockall">全部鎖定</button><button type="button" class="btn" id="do-unlockall">全部解鎖</button></div>';
+      sheet('物件清單（' + slotSymbol(activeSlot()) + '，' + arr.length + ' 條）', html, function (root) {
+        var D = AC().draw;
+        root.querySelectorAll('[data-sel]').forEach(function (b) { b.onclick = function () { var d = D.list().find(function (x) { return x.id === b.dataset.sel; }); if (d && d.hidden) D.update(d.id, { hidden: null }); if (S().hideDrawings) { S().hideDrawings = false; Store.save(); } AC().setTool(null); D.select(b.dataset.sel); closeSheet(); renderToolState(); }; });
+        root.querySelectorAll('[data-hid]').forEach(function (b) { b.onclick = function () { var d = D.list().find(function (x) { return x.id === b.dataset.hid; }); if (d) { D.update(d.id, { hidden: d.hidden ? null : true }); if (!d.hidden) {} } render(); }; });
+        root.querySelectorAll('[data-lock]').forEach(function (b) { b.onclick = function () { var d = D.list().find(function (x) { return x.id === b.dataset.lock; }); if (d) D.update(d.id, { locked: d.locked ? null : true }); render(); }; });
+        root.querySelectorAll('[data-del]').forEach(function (b) { b.onclick = function () { D.remove(b.dataset.del); render(); toast('已刪除，可以按「復原」救回來'); }; });
+        var la = root.querySelector('#do-lockall'); if (la) la.onclick = function () { D.lockAll(true); render(); };
+        var ua = root.querySelector('#do-unlockall'); if (ua) ua.onclick = function () { D.lockAll(false); render(); };
+      });
+    };
+    render();
   }
   function setupTools() {
     ChartView.onChange(renderToolState);
@@ -1070,14 +1233,22 @@
       if (toolPanel === 'replay') AC().replay.stop();
       AC().setTool(null);
       toolPanel = v;
-      if (v === 'draw') AC().setTool('trend');
+      if (v === 'draw' && AC().draw) AC().draw.setEdit(true);
       if (v === 'replay') AC().replay.start();
       renderToolState();
     };
     $('seg-draw').onclick = function (e) {
       var b = e.target.closest('button'); if (!b) return;
-      AC().setTool(AC()._state.tool.mode === b.dataset.v ? null : b.dataset.v);
+      var v = b.dataset.v;
+      if (AC()._state.tool.mode === v) { AC().setTool(null); return; }
+      if (Draw.byId[v]) useDrawTool(v); else AC().setTool(v);
     };
+    $('btn-draw-all').onclick = openDrawPicker;
+    $('btn-draw-finish').onclick = function () { AC().draw.finish(); };
+    $('btn-draw-magnet').onclick = function () { S().drawMagnet = !S().drawMagnet; Store.save({ keepTime: true }); toast(S().drawMagnet ? '磁鐵開：點的位置會吸到 K 線的開高低收' : '磁鐵關'); renderToolState(); };
+    $('btn-draw-stay').onclick = function () { S().drawStay = !S().drawStay; Store.save({ keepTime: true }); toast(S().drawStay ? '連續畫開：畫完一條還是同一個工具' : '連續畫關：畫完一條就回到選取'); renderToolState(); };
+    $('btn-draw-undo').onclick = function () { if (!AC().draw.undo()) toast('沒有可以復原的'); };
+    $('btn-draw-objs').onclick = openDrawObjects;
     $('draw-color').onchange = function () { S().drawColor = this.value; Store.save({ keepTime: true }); };
     $('btn-draw-hide').onclick = function () { S().hideDrawings = !S().hideDrawings; Store.save(); cells.forEach(function (c) { if (c) c.view.requestLayers(); }); renderToolState(); };
     $('btn-draw-done').onclick = closeTools;
@@ -1085,8 +1256,50 @@
       var k = slotSymbol(activeSlot());
       var n = (data().drawings[k] || []).length;
       if (!n) { toast('這個幣還沒有畫線'); return; }
-      confirmBox('要刪除 ' + k + ' 的全部 ' + n + ' 條畫線嗎？刪了不能復原。', '全部刪除').then(function (ok) { if (ok) AC().clearDrawings(); });
+      confirmBox('要刪除 ' + k + ' 的全部 ' + n + ' 條畫線嗎？刪了之後，在關掉 App 前還可以按「復原」救回來。', '全部刪除').then(function (ok) { if (ok) AC().clearDrawings(); });
     };
+    // 選取的線：編輯列
+    $('de-color').onchange = function () { drawPatch({ color: this.value }); };
+    $('de-w').onchange = function () { drawPatch({ w: this.value === '1.5' ? null : +this.value }); };
+    $('de-dash').onchange = function () { drawPatch({ dash: this.value === 's' ? null : this.value }); };
+    $('de-fill').onchange = function () { drawPatch({ fill: this.value === '' ? null : +this.value }); };
+    $('de-ext').onchange = function () { drawPatch({ ext: this.value === 'n' ? null : this.value }); };
+    $('de-size').onchange = function () { drawPatch({ size: +this.value }); };
+    $('de-text').onclick = function () {
+      var d = drawSel(); if (!d) return;
+      var long = /^(note|callout|comment)$/.test(d.type);
+      (long ? askLong : ask)('改成什麼字？', d.text || '').then(function (t) {
+        if (t === null) return;
+        t = String(t).trim().slice(0, 300);
+        if (!t && d.type !== 'callout') { toast('文字不能空白'); return; }
+        drawPatch({ text: t || null });
+      });
+    };
+    $('de-lv').onclick = function () {
+      var d = drawSel(); if (!d) return;
+      ask('要畫哪些比例？用逗號分開，例如 0, 0.382, 0.5, 0.618, 1, 1.618（留空 = 預設）', d.lv || '').then(function (t) {
+        if (t === null) return;
+        t = String(t).trim().slice(0, 160);
+        if (t && !t.split(/[,，\s]+/).some(function (x) { return isFinite(parseFloat(x)); })) { toast('看不懂這些比例'); return; }
+        drawPatch({ lv: t || null });
+      });
+    };
+    $('de-lock').onclick = function () { var d = drawSel(); if (d) drawPatch({ locked: d.locked ? null : true }); };
+    $('de-hide').onclick = function () { var d = drawSel(); if (!d) return; drawPatch({ hidden: true }); AC().draw.select(null); toast('已隱藏。要再顯示，到「物件清單」。'); };
+    $('de-dup').onclick = function () { var d = drawSel(); if (d) AC().draw.duplicate(d.id); };
+    $('de-del').onclick = function () { var d = drawSel(); if (!d) return; if (d.locked) { toast('這條線鎖住了，先解鎖才能刪'); return; } AC().draw.remove(d.id); toast('已刪除，可以按「復原」救回來'); };
+    $('de-close').onclick = function () { AC().draw.select(null); };
+    // 電腦鍵盤：Esc 取消、Delete 刪除選取的線、Ctrl/⌘+Z 復原
+    document.addEventListener('keydown', function (e) {
+      if (toolPanel !== 'draw' || current !== 'chart') return;
+      if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+      if (!$('modal').classList.contains('hidden') || !$('sheet').classList.contains('hidden')) return;
+      var D = AC().draw, d = D.selected();
+      if (e.key === 'Escape') { if (AC()._state.tool.mode) AC().setTool(null); else D.select(null); }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && d && !d.locked) { e.preventDefault(); D.remove(d.id); }
+      else if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); D.undo(); }
+      else if (e.key === 'Enter' && AC()._state.tool.mode) D.finish();
+    });
     $('rp-back').onclick = function () { AC().replay.pause(); AC().replay.step(-1); };
     $('rp-fwd').onclick = function () { AC().replay.pause(); AC().replay.step(1); };
     $('rp-play').onclick = function () { if (AC()._state.replay.playing) AC().replay.pause(); else AC().replay.play(); };
@@ -1687,6 +1900,6 @@
     window.addEventListener('offline', function () { toast('目前離線，顯示的是最後收到的報價'); });
   }
 
-  window.App = { version: APP_VERSION, tickers: tickers, go: go, toast: toast, confirm: confirmBox, sheet: sheet, closeSheet: closeSheet, ask: ask, addToList: addToListSheet };
+  window.App = { version: APP_VERSION, tickers: tickers, go: go, toast: toast, confirm: confirmBox, sheet: sheet, closeSheet: closeSheet, ask: ask, askLong: askLong, addToList: addToListSheet };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
